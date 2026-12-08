@@ -134,6 +134,7 @@ export enum ServiceProvider {
   DeepSeek = "DeepSeek",
   SiliconFlow = "SiliconFlow",
   "302.AI" = "302.AI",
+  WebLLM = "WebLLM",
 }
 
 // Google API safety settings, see https://ai.google.dev/gemini-api/docs/safety-settings
@@ -161,6 +162,7 @@ export enum ModelProvider {
   DeepSeek = "DeepSeek",
   SiliconFlow = "SiliconFlow",
   "302.AI" = "302.AI",
+  WebLLM = "WebLLM",
 }
 
 export const Stability = {
@@ -493,7 +495,7 @@ export const VISION_MODEL_REGEXES = [
   /o3/,
   /o4-mini/,
   /grok-4/i,
-  /gpt-5/
+  /gpt-5/,
 ];
 
 export const EXCLUDE_VISION_MODEL_REGEXES = [/claude-3-5-haiku-20241022/];
@@ -561,7 +563,8 @@ const googleModels = [
   "gemini-2.0-pro-exp",
   "gemini-2.0-pro-exp-02-05",
   "gemini-2.5-pro-preview-06-05",
-  "gemini-2.5-pro"
+  "gemini-2.5-pro",
+  "gemini-2.5-flash",
 ];
 
 const anthropicModels = [
@@ -742,6 +745,20 @@ const ai302Models = [
   "gemini-2.5-pro",
 ];
 
+export const webllmModels = [
+  "SmolLM2-360M-Instruct-q4f32_1-MLC",
+  "SmolLM2-360M-Instruct-q4f16_1-MLC",
+  "Llama-3.2-1B-Instruct-q4f16_1-MLC",
+  "Llama-3.2-3B-Instruct-q4f16_1-MLC",
+  "Qwen2.5-0.5B-Instruct-q4f16_1-MLC",
+  "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
+  "Qwen2.5-Coder-1.5B-Instruct-q4f16_1-MLC",
+  "Qwen2.5-Coder-3B-Instruct-q4f16_1-MLC",
+  "Phi-3.5-mini-instruct-q4f16_1-MLC",
+  "gemma-2-2b-it-q4f16_1-MLC",
+  "DeepSeek-R1-Distill-Qwen-7B-q4f16_1-MLC",
+];
+
 let seq = 1000; // 内置的模型序号生成器从1000开始
 export const DEFAULT_MODELS = [
   ...openaiModels.map((name) => ({
@@ -907,6 +924,17 @@ export const DEFAULT_MODELS = [
       providerName: "302.AI",
       providerType: "ai302",
       sorted: 15,
+    },
+  })),
+  ...webllmModels.map((name) => ({
+    name,
+    available: true,
+    sorted: seq++,
+    provider: {
+      id: "webllm",
+      providerName: "WebLLM",
+      providerType: "webllm",
+      sorted: 0,
     },
   })),
 ] as const;

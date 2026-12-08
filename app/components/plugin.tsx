@@ -86,6 +86,102 @@ export function PluginPage() {
   }, 100).bind(null, editingPlugin);
 
   const [loadUrl, setLoadUrl] = useState<string>("");
+  const [showBuilder, setShowBuilder] = useState(false);
+  const [builderTitle, setBuilderTitle] = useState("My Custom Tool");
+  const [builderOpId, setBuilderOpId] = useState("runCustomAction");
+  const [builderDesc, setBuilderDesc] = useState(
+    "Calls a custom HTTP endpoint and returns JSON.",
+  );
+  const [builderServer, setBuilderServer] = useState("/api/tools");
+  const [builderPath, setBuilderPath] = useState("/math");
+  const [builderMethod, setBuilderMethod] = useState<"get" | "post">("post");
+  const [builderParamName, setBuilderParamName] = useState("expression");
+  const [builderParamDesc, setBuilderParamDesc] = useState(
+    "Input value passed to the tool",
+  );
+
+  const installNcoDerToolkit = async () => {
+    try {
+      const res = await fetch("/api/tools/openapi.json");
+      const content = await res.text();
+      const existing = pluginStore.get("ncoder-toolkit");
+      const plugin = existing ?? pluginStore.create({ id: "ncoder-toolkit" });
+      pluginStore.updatePlugin(plugin.id, (p) => {
+        p.content = content;
+        const tool = FunctionToolService.add(p, true);
+        p.title = tool.api.definition.info.title || "NcoDer Local Toolkit";
+        p.version = tool.api.definition.info.version || "1.0.0";
+      });
+      showToast("NcoDer Local Toolkit installed & ready");
+    } catch {
+      showToast("Failed to install NcoDer Local Toolkit");
+    }
+  };
+
+  const createFromBuilder = () => {
+    const cleanPath = builderPath.startsWith("/")
+      ? builderPath
+      : `/${builderPath}`;
+    const opObj: any = {
+      operationId: builderOpId.trim() || "customTool",
+      summary: builderDesc.trim() || builderTitle.trim(),
+      description: builderDesc.trim() || builderTitle.trim(),
+      responses: { "200": { description: "Success" } },
+    };
+    if (builderParamName.trim()) {
+      if (builderMethod === "get") {
+        opObj.parameters = [
+          {
+            name: builderParamName.trim(),
+            in: "query",
+            required: true,
+            description: builderParamDesc.trim(),
+            schema: { type: "string" },
+          },
+        ];
+      } else {
+        opObj.requestBody = {
+          required: true,
+          content: {
+            "application/json": {
+              schema: {
+                type: "object",
+                required: [builderParamName.trim()],
+                properties: {
+                  [builderParamName.trim()]: {
+                    type: "string",
+                    description: builderParamDesc.trim(),
+                  },
+                },
+              },
+            },
+          },
+        };
+      }
+    }
+    const spec = {
+      openapi: "3.0.3",
+      info: {
+        title: builderTitle.trim() || "Custom Tool",
+        version: "1.0.0",
+      },
+      servers: [{ url: builderServer.trim() || "https://example.com" }],
+      paths: {
+        [cleanPath]: {
+          [builderMethod]: opObj,
+        },
+      },
+    };
+    const yamlContent = yaml.dump(spec);
+    const created = pluginStore.create({
+      title: spec.info.title,
+      version: spec.info.version,
+      content: yamlContent,
+    });
+    FunctionToolService.add(created, true);
+    setShowBuilder(false);
+    showToast(`Created custom tool "${spec.info.title}"`);
+  };
   const loadFromUrl = (loadUrl: string) =>
     fetch(loadUrl)
       .catch((e) => {
@@ -159,6 +255,20 @@ export function PluginPage() {
               onInput={(e) => onSearch(e.currentTarget.value)}
             />
 
+            <IconButton
+              className={styles["mask-create"]}
+              icon={<AddIcon />}
+              text="NcoDer Toolkit"
+              bordered
+              onClick={installNcoDerToolkit}
+            />
+            <IconButton
+              className={styles["mask-create"]}
+              icon={<EditIcon />}
+              text="Tool Builder"
+              bordered
+              onClick={() => setShowBuilder(true)}
+            />
             <IconButton
               className={styles["mask-create"]}
               icon={<AddIcon />}
@@ -361,6 +471,94 @@ export function PluginPage() {
                   subTitle={tool?.function?.description}
                 />
               ))}
+            </List>
+          </Modal>
+        </div>
+      )}
+
+      {showBuilder && (
+        <div className="modal-mask">
+          <Modal
+            title="Custom Tool Builder (OpenAPI 3.0)"
+            onClose={() => setShowBuilder(false)}
+            actions={[
+              <IconButton
+                icon={<CloseIcon />}
+                text={Locale.UI.Cancel}
+                key="cancel"
+                bordered
+                onClick={() => setShowBuilder(false)}
+              />,
+              <IconButton
+                icon={<ConfirmIcon />}
+                text="Create Tool"
+                type="primary"
+                key="create"
+                onClick={createFromBuilder}
+              />,
+            ]}
+          >
+            <List>
+              <ListItem title="Tool Title">
+                <input
+                  type="text"
+                  value={builderTitle}
+                  onChange={(e) => setBuilderTitle(e.currentTarget.value)}
+                />
+              </ListItem>
+              <ListItem title="Function Name (operationId)">
+                <input
+                  type="text"
+                  value={builderOpId}
+                  onChange={(e) => setBuilderOpId(e.currentTarget.value)}
+                />
+              </ListItem>
+              <ListItem title="Description">
+                <input
+                  type="text"
+                  value={builderDesc}
+                  onChange={(e) => setBuilderDesc(e.currentTarget.value)}
+                />
+              </ListItem>
+              <ListItem title="Method">
+                <select
+                  value={builderMethod}
+                  onChange={(e) =>
+                    setBuilderMethod(e.currentTarget.value as "get" | "post")
+                  }
+                >
+                  <option value="post">POST (JSON body)</option>
+                  <option value="get">GET (query param)</option>
+                </select>
+              </ListItem>
+              <ListItem title="Base URL / Local Route">
+                <input
+                  type="text"
+                  value={builderServer}
+                  onChange={(e) => setBuilderServer(e.currentTarget.value)}
+                />
+              </ListItem>
+              <ListItem title="Endpoint Path">
+                <input
+                  type="text"
+                  value={builderPath}
+                  onChange={(e) => setBuilderPath(e.currentTarget.value)}
+                />
+              </ListItem>
+              <ListItem title="Input Parameter Name">
+                <input
+                  type="text"
+                  value={builderParamName}
+                  onChange={(e) => setBuilderParamName(e.currentTarget.value)}
+                />
+              </ListItem>
+              <ListItem title="Parameter Description">
+                <input
+                  type="text"
+                  value={builderParamDesc}
+                  onChange={(e) => setBuilderParamDesc(e.currentTarget.value)}
+                />
+              </ListItem>
             </List>
           </Modal>
         </div>

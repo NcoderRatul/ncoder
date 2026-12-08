@@ -54,9 +54,11 @@ export const FunctionToolService = {
     const authLocation = plugin?.authLocation || "header";
     const definition = yaml.load(plugin.content) as any;
     const serverURL = definition?.servers?.[0]?.url;
-    const baseURL = !isApp ? "/api/proxy" : serverURL;
+    const isLocalRoute =
+      typeof serverURL === "string" && serverURL.startsWith("/");
+    const baseURL = isLocalRoute || isApp ? serverURL : "/api/proxy";
     const headers: Record<string, string | undefined> = {
-      "X-Base-URL": !isApp ? serverURL : undefined,
+      "X-Base-URL": !isApp && !isLocalRoute ? serverURL : undefined,
     };
     if (authLocation == "header") {
       headers[headerName] = tokenValue;
@@ -238,6 +240,7 @@ export const usePluginStore = createPersistStore(
 
       fetch("./plugins.json")
         .then((res) => res.json())
+        .catch(() => [])
         .then((res) => {
           Promise.all(
             res.map((item: any) =>

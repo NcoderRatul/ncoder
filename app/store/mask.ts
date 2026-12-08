@@ -20,11 +20,19 @@ export type Mask = {
   plugin?: string[];
   enableArtifacts?: boolean;
   enableCodeFold?: boolean;
+  description?: string;
+  tags?: string[];
+  author?: string;
+  sourcePack?: string;
 };
 
 export const DEFAULT_MASK_STATE = {
   masks: {} as Record<string, Mask>,
   language: undefined as Lang | undefined,
+  installedPacks: {} as Record<
+    string,
+    { id: string; version: string; installedAt: number }
+  >,
 };
 
 export type MaskState = typeof DEFAULT_MASK_STATE & {
@@ -104,7 +112,169 @@ export const useMaskStore = createPersistStore(
       return userMasks.concat(buildinMasks);
     },
     search(text: string) {
-      return Object.values(get().masks);
+      const q = text.trim().toLowerCase();
+      const userMasks = Object.values(get().masks).sort(
+        (a, b) => b.createdAt - a.createdAt,
+      );
+      const config = useAppConfig.getState();
+      const all: Mask[] = config.hideBuiltinMasks
+        ? userMasks
+        : userMasks.concat(
+            BUILTIN_MASKS.map(
+              (m) =>
+                ({
+                  ...m,
+                  modelConfig: {
+                    ...config.modelConfig,
+                    ...m.modelConfig,
+                  },
+                }) as Mask,
+            ),
+          );
+      if (!q) return all;
+      return all.filter(
+        (m) =>
+          m.name.toLowerCase().includes(q) ||
+          m.description?.toLowerCase().includes(q) ||
+          m.tags?.some((t) => t.toLowerCase().includes(q)),
+      );
+    },
+    installPersonas(
+      personas: Partial<Mask>[],
+      packMeta?: { id: string; version: string },
+    ) {
+      const masks = { ...get().masks };
+      const installedPacks = { ...get().installedPacks };
+      let addedCount = 0;
+
+      for (const item of personas) {
+        if (!item?.name) continue;
+        const existing = Object.values(masks).find(
+          (m) =>
+            m.name === item.name &&
+            (packMeta?.id ? m.sourcePack === packMeta.id : true),
+        );
+        if (existing) {
+          masks[existing.id] = {
+            ...existing,
+            ...item,
+            modelConfig: {
+              ...existing.modelConfig,
+              ...(item.modelConfig || {}),
+            },
+            id: existing.id,
+            builtin: false,
+            sourcePack: packMeta?.id ?? existing.sourcePack,
+          };
+        } else {
+          const id = nanoid();
+          masks[id] = {
+            ...createEmptyMask(),
+            ...item,
+            modelConfig: {
+              ...useAppConfig.getState().modelConfig,
+              ...(item.modelConfig || {}),
+            },
+            id,
+            builtin: false,
+            sourcePack: packMeta?.id ?? item.sourcePack,
+          };
+        }
+        addedCount += 1;
+      }
+
+      if (packMeta) {
+        installedPacks[packMeta.id] = {
+          id: packMeta.id,
+          version: packMeta.version,
+          installedAt: Date.now(),
+        };
+      }
+
+      set(() => ({ masks, installedPacks }));
+      get().markUpdate();
+      return addedCount;
+    },
+    importFromJson(content: string) {
+      const installBatch = (
+        personas: Partial<Mask>[],
+        packMeta?: { id: string; version: string },
+      ) => {
+        const masks = { ...get().masks };
+        const installedPacks = { ...get().installedPacks };
+        let count = 0;
+        for (const item of personas) {
+          if (!item?.name) continue;
+          const id = nanoid();
+          masks[id] = {
+            ...createEmptyMask(),
+            ...item,
+            modelConfig: {
+              ...useAppConfig.getState().modelConfig,
+              ...(item.modelConfig || {}),
+            },
+            id,
+            builtin: false,
+            sourcePack: packMeta?.id ?? item.sourcePack,
+          };
+          count += 1;
+        }
+        if (packMeta) {
+          installedPacks[packMeta.id] = {
+            id: packMeta.id,
+            version: packMeta.version,
+            installedAt: Date.now(),
+          };
+        }
+        set(() => ({ masks, installedPacks }));
+        get().markUpdate();
+        return count;
+      };
+
+      const parsed = JSON.parse(content);
+      if (Array.isArray(parsed)) {
+        if (parsed.length > 0 && Array.isArray(parsed[0]?.personas)) {
+          let total = 0;
+          for (const pack of parsed) {
+            total += installBatch(pack.personas, {
+              id: pack.id || nanoid(),
+              version: pack.version || "1.0.0",
+            });
+          }
+          return total;
+        }
+        return installBatch(parsed);
+      }
+      if (parsed && Array.isArray(parsed.personas)) {
+        return installBatch(parsed.personas, {
+          id: parsed.id || nanoid(),
+          version: parsed.version || "1.0.0",
+        });
+      }
+      if (parsed && parsed.name) {
+        return installBatch([parsed]);
+      }
+      return 0;
+    },
+    exportPersonaPack(
+      maskList?: Mask[],
+      packName = "NcoDer Custom Persona Pack",
+    ) {
+      const list = (maskList ?? Object.values(get().masks)).map(
+        ({ id: _id, builtin: _builtin, ...rest }) => ({
+          ...rest,
+          builtin: false,
+        }),
+      );
+      return {
+        id: `ncoder-pack-${Date.now()}`,
+        name: packName,
+        description: `Exported ${list.length} custom personas from NcoDer`,
+        author: "NcoDer User",
+        version: "1.0.0",
+        tags: Array.from(new Set(list.flatMap((m) => m.tags ?? ["custom"]))),
+        personas: list,
+      };
     },
     setLanguage(language: Lang | undefined) {
       set({

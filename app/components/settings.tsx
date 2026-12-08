@@ -76,7 +76,13 @@ import {
   DeepSeek,
   SiliconFlow,
   AI302,
+  webllmModels,
 } from "../constant";
+import { useWebLLMStore } from "../store/webllm";
+import {
+  preloadWebLLMModel,
+  unloadWebLLMModel,
+} from "../client/platforms/webllm";
 import { Prompt, SearchService, usePromptStore } from "../store/prompt";
 import { ErrorBoundary } from "./error";
 import { InputRange } from "./input-range";
@@ -689,31 +695,6 @@ export function Settings() {
           accessStore.update(
             (access) => (access.accessCode = e.currentTarget.value),
           );
-        }}
-      />
-    </ListItem>
-  );
-
-  const saasStartComponent = (
-    <ListItem
-      className={styles["subtitle-button"]}
-      title={
-        Locale.Settings.Access.SaasStart.Title +
-        `${Locale.Settings.Access.SaasStart.Label}`
-      }
-      subTitle={Locale.Settings.Access.SaasStart.SubTitle}
-    >
-      <IconButton
-        aria={
-          Locale.Settings.Access.SaasStart.Title +
-          Locale.Settings.Access.SaasStart.ChatNow
-        }
-        icon={<FireIcon />}
-        type={"primary"}
-        text={Locale.Settings.Access.SaasStart.ChatNow}
-        onClick={() => {
-          trackSettingsPageGuideToCPaymentClick();
-          window.location.href = SAAS_CHAT_URL;
         }}
       />
     </ListItem>
@@ -1459,45 +1440,177 @@ export function Settings() {
     </>
   );
 
-  const ai302ConfigComponent = accessStore.provider === ServiceProvider["302.AI"] && (
+  const ai302ConfigComponent = accessStore.provider ===
+    ServiceProvider["302.AI"] && (
     <>
       <ListItem
-          title={Locale.Settings.Access.AI302.Endpoint.Title}
-          subTitle={
-            Locale.Settings.Access.AI302.Endpoint.SubTitle +
-            AI302.ExampleEndpoint
+        title={Locale.Settings.Access.AI302.Endpoint.Title}
+        subTitle={
+          Locale.Settings.Access.AI302.Endpoint.SubTitle + AI302.ExampleEndpoint
+        }
+      >
+        <input
+          aria-label={Locale.Settings.Access.AI302.Endpoint.Title}
+          type="text"
+          value={accessStore.ai302Url}
+          placeholder={AI302.ExampleEndpoint}
+          onChange={(e) =>
+            accessStore.update(
+              (access) => (access.ai302Url = e.currentTarget.value),
+            )
           }
+        ></input>
+      </ListItem>
+      <ListItem
+        title={Locale.Settings.Access.AI302.ApiKey.Title}
+        subTitle={Locale.Settings.Access.AI302.ApiKey.SubTitle}
+      >
+        <PasswordInput
+          aria-label={Locale.Settings.Access.AI302.ApiKey.Title}
+          value={accessStore.ai302ApiKey}
+          type="text"
+          placeholder={Locale.Settings.Access.AI302.ApiKey.Placeholder}
+          onChange={(e) => {
+            accessStore.update(
+              (access) => (access.ai302ApiKey = e.currentTarget.value),
+            );
+          }}
+        />
+      </ListItem>
+    </>
+  );
+
+  const webllmStore = useWebLLMStore();
+  const [selectedWebLLMModel, setSelectedWebLLMModel] = useState(
+    webllmModels[0],
+  );
+
+  useEffect(() => {
+    webllmStore.checkSupport();
+    webllmStore.refreshCachedModels();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const webllmConfigComponent = accessStore.provider ===
+    ServiceProvider.WebLLM && (
+    <>
+      <ListItem
+        title="WebGPU Browser Support"
+        subTitle="Local models run directly in your browser using WebGPU — no API key required"
+      >
+        <span
+          style={{
+            fontSize: 12,
+            fontWeight: 600,
+            color: webllmStore.supported ? "#16a34a" : "#dc2626",
+          }}
         >
-          <input
-            aria-label={Locale.Settings.Access.AI302.Endpoint.Title}
-            type="text"
-            value={accessStore.ai302Url}
-            placeholder={AI302.ExampleEndpoint}
-            onChange={(e) =>
-              accessStore.update(
-                (access) => (access.ai302Url = e.currentTarget.value),
-              )
+          {webllmStore.supported ? "WebGPU Ready" : "WebGPU Unavailable"}
+        </span>
+      </ListItem>
+      <ListItem
+        title="Local Model"
+        subTitle={
+          webllmStore.status === "loading"
+            ? `${Math.round(webllmStore.progress * 100)}% — ${
+                webllmStore.progressText
+              }`
+            : webllmStore.loadedModelId
+            ? `Active: ${webllmStore.loadedModelId}`
+            : webllmStore.cachedModels[selectedWebLLMModel]
+            ? "Cached locally in browser"
+            : "Downloads on first run and caches in browser"
+        }
+      >
+        <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <Select
+            aria-label="WebLLM Local Model"
+            value={selectedWebLLMModel}
+            onChange={(e) => setSelectedWebLLMModel(e.currentTarget.value)}
+          >
+            {webllmModels.map((m) => (
+              <option value={m} key={m}>
+                {m}
+                {webllmStore.cachedModels[m] ? " (Cached)" : ""}
+              </option>
+            ))}
+          </Select>
+          <IconButton
+            text={
+              webllmStore.status === "loading"
+                ? `${Math.round(webllmStore.progress * 100)}%`
+                : "Preload"
             }
-          ></input>
-        </ListItem>
-        <ListItem
-          title={Locale.Settings.Access.AI302.ApiKey.Title}
-          subTitle={Locale.Settings.Access.AI302.ApiKey.SubTitle}
-        >
-          <PasswordInput
-            aria-label={Locale.Settings.Access.AI302.ApiKey.Title}
-            value={accessStore.ai302ApiKey}
-            type="text"
-            placeholder={Locale.Settings.Access.AI302.ApiKey.Placeholder}
-            onChange={(e) => {
-              accessStore.update(
-                (access) => (access.ai302ApiKey = e.currentTarget.value),
-              );
+            bordered
+            disabled={
+              !webllmStore.supported || webllmStore.status === "loading"
+            }
+            onClick={() => {
+              preloadWebLLMModel(selectedWebLLMModel)
+                .then(() => showToast(`Loaded ${selectedWebLLMModel}`))
+                .catch((err) => showToast(String(err)));
             }}
           />
-        </ListItem>
-      </>
+          {webllmStore.loadedModelId && (
+            <IconButton
+              text="Unload"
+              bordered
+              onClick={() => {
+                unloadWebLLMModel().then(() => showToast("Model unloaded"));
+              }}
+            />
+          )}
+        </div>
+      </ListItem>
+      <ListItem
+        title="Use Local WebGPU as Default"
+        subTitle="Set global chat model to the selected WebLLM model"
+      >
+        <div style={{ display: "flex", gap: 8 }}>
+          {webllmStore.cachedModels[selectedWebLLMModel] && (
+            <IconButton
+              text="Clear Cache"
+              bordered
+              onClick={() => {
+                webllmStore
+                  .deleteCachedModel(selectedWebLLMModel)
+                  .then(() => showToast("Cleared cached weights"));
+              }}
+            />
+          )}
+          <IconButton
+            type="primary"
+            text="Activate Model"
+            onClick={() => {
+              config.update((cfg) => {
+                cfg.modelConfig.providerName = ServiceProvider.WebLLM;
+                cfg.modelConfig.model = selectedWebLLMModel as any;
+              });
+              showToast(`Active model set to ${selectedWebLLMModel}`);
+            }}
+          />
+        </div>
+      </ListItem>
+    </>
   );
+
+  const activateCloudModel = (
+    providerName: ServiceProvider,
+    model: string,
+    label: string,
+  ) => {
+    config.update((cfg) => {
+      cfg.modelConfig.providerName = providerName;
+      cfg.modelConfig.model = model as any;
+    });
+    const chatState = useChatStore.getState();
+    const session = chatState.currentSession();
+    chatState.updateTargetSession(session, (s) => {
+      s.mask.modelConfig.providerName = providerName;
+      s.mask.modelConfig.model = model as any;
+    });
+    showToast(`Switched chat to ${label}`);
+  };
 
   return (
     <ErrorBoundary>
@@ -1815,8 +1928,102 @@ export function Settings() {
           </ListItem>
         </List>
 
+        {!accessStore.hideUserApiKey && (
+          <List>
+            <ListItem
+              title="ChatGPT (OpenAI)"
+              subTitle="Paste OpenAI API key to use GPT-4o / GPT-4.1 / o3"
+            >
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <PasswordInput
+                  aria-label="Quick OpenAI API Key"
+                  value={accessStore.openaiApiKey}
+                  type="text"
+                  placeholder="sk-..."
+                  onChange={(e) => {
+                    accessStore.update((access) => {
+                      access.openaiApiKey = e.currentTarget.value;
+                      access.useCustomConfig = true;
+                    });
+                  }}
+                />
+                <IconButton
+                  text="Use GPT-4o"
+                  type="primary"
+                  onClick={() =>
+                    activateCloudModel(
+                      ServiceProvider.OpenAI,
+                      "gpt-4o",
+                      "ChatGPT (gpt-4o)",
+                    )
+                  }
+                />
+              </div>
+            </ListItem>
+            <ListItem
+              title="Claude (Anthropic)"
+              subTitle="Paste Anthropic API key to use Claude Sonnet 4 / Opus 4"
+            >
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <PasswordInput
+                  aria-label="Quick Anthropic API Key"
+                  value={accessStore.anthropicApiKey}
+                  type="text"
+                  placeholder="sk-ant-..."
+                  onChange={(e) => {
+                    accessStore.update((access) => {
+                      access.anthropicApiKey = e.currentTarget.value;
+                      access.useCustomConfig = true;
+                    });
+                  }}
+                />
+                <IconButton
+                  text="Use Claude"
+                  type="primary"
+                  onClick={() =>
+                    activateCloudModel(
+                      ServiceProvider.Anthropic,
+                      "claude-sonnet-4-20250514",
+                      "Claude Sonnet 4",
+                    )
+                  }
+                />
+              </div>
+            </ListItem>
+            <ListItem
+              title="Gemini (Google)"
+              subTitle="Paste Google AI Studio key (free tier available) to use Gemini 2.5"
+            >
+              <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <PasswordInput
+                  aria-label="Quick Google Gemini API Key"
+                  value={accessStore.googleApiKey}
+                  type="text"
+                  placeholder="AIza..."
+                  onChange={(e) => {
+                    accessStore.update((access) => {
+                      access.googleApiKey = e.currentTarget.value;
+                      access.useCustomConfig = true;
+                    });
+                  }}
+                />
+                <IconButton
+                  text="Use Gemini"
+                  type="primary"
+                  onClick={() =>
+                    activateCloudModel(
+                      ServiceProvider.Google,
+                      "gemini-2.5-flash",
+                      "Gemini 2.5 Flash",
+                    )
+                  }
+                />
+              </div>
+            </ListItem>
+          </List>
+        )}
+
         <List id={SlotID.CustomModel}>
-          {saasStartComponent}
           {accessCodeComponent}
 
           {!accessStore.hideUserApiKey && (
@@ -1864,6 +2071,7 @@ export function Settings() {
                   {chatglmConfigComponent}
                   {siliconflowConfigComponent}
                   {ai302ConfigComponent}
+                  {webllmConfigComponent}
                 </>
               )}
             </>

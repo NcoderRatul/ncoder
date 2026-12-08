@@ -41,6 +41,63 @@ interface ConfigProperty {
   minItems?: number;
 }
 
+const FALLBACK_MCP_PRESETS: PresetServer[] = [
+  {
+    id: "filesystem",
+    name: "Filesystem",
+    description:
+      "Read, write, and search files in allowed workspace directories.",
+    repo: "https://github.com/modelcontextprotocol/servers",
+    tags: ["files", "local"],
+    command: "npx",
+    baseArgs: ["-y", "@modelcontextprotocol/server-filesystem"],
+    configurable: true,
+    configSchema: {
+      properties: {
+        allowedPaths: {
+          type: "array",
+          description: "Allowed directory paths (comma-separated)",
+          required: true,
+        },
+      },
+    },
+    argsMapping: {
+      allowedPaths: { type: "spread", position: 2 },
+    },
+  },
+  {
+    id: "fetch",
+    name: "Web Fetch",
+    description: "Fetch web content and convert HTML pages to markdown.",
+    repo: "https://github.com/modelcontextprotocol/servers",
+    tags: ["web", "fetch"],
+    command: "uvx",
+    baseArgs: ["mcp-server-fetch"],
+    configurable: false,
+  },
+  {
+    id: "memory",
+    name: "Knowledge Graph Memory",
+    description: "Persistent entity/relation memory graph across sessions.",
+    repo: "https://github.com/modelcontextprotocol/servers",
+    tags: ["memory", "knowledge"],
+    command: "npx",
+    baseArgs: ["-y", "@modelcontextprotocol/server-memory"],
+    configurable: false,
+  },
+  {
+    id: "sequential-thinking",
+    name: "Sequential Thinking",
+    description:
+      "Structured step-by-step reasoning and hypothesis verification.",
+    repo: "https://github.com/modelcontextprotocol/servers",
+    tags: ["reasoning"],
+    command: "npx",
+    baseArgs: ["-y", "@modelcontextprotocol/server-sequential-thinking"],
+    configurable: false,
+  },
+];
+
 export function McpMarketPage() {
   const navigate = useNavigate();
   const accessCode = useAccessStore((state) => state.accessCode);
@@ -101,10 +158,14 @@ export function McpMarketPage() {
           throw new Error("Failed to load preset servers");
         }
         const data = await response.json();
-        setPresetServers(data?.data ?? []);
+        const remote = data?.data ?? [];
+        setPresetServers(remote.length > 0 ? remote : FALLBACK_MCP_PRESETS);
       } catch (error) {
-        console.error("Failed to load preset servers:", error);
-        showToast("Failed to load preset servers");
+        console.error(
+          "Failed to load preset servers, using built-in presets:",
+          error,
+        );
+        setPresetServers(FALLBACK_MCP_PRESETS);
       } finally {
         setLoadingPresets(false);
       }

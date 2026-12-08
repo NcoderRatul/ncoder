@@ -31,13 +31,14 @@ import {
   Popover,
   Select,
   showConfirm,
+  showToast,
 } from "./ui-lib";
 import { Avatar, AvatarPicker } from "./emoji";
 import Locale, { AllLangs, ALL_LANG_OPTIONS, Lang } from "../locales";
 import { useNavigate } from "react-router-dom";
 
 import chatStyle from "./chat.module.scss";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   copyToClipboard,
   downloadAs,
@@ -48,6 +49,7 @@ import { Updater } from "../typing";
 import { ModelConfigList } from "./model-config";
 import { FileName, Path } from "../constant";
 import { BUILTIN_MASK_STORE } from "../masks";
+import { CURATED_PERSONA_PACKS, PersonaPack } from "../masks/marketplace";
 import {
   DragDropContext,
   Droppable,
@@ -451,20 +453,90 @@ export function MaskPage() {
     .getAll()
     .filter((m) => !filterLang || m.lang === filterLang);
 
-  const [searchMasks, setSearchMasks] = useState<Mask[]>([]);
   const [searchText, setSearchText] = useState("");
-  const masks = searchText.length > 0 ? searchMasks : allMasks;
+  const [activeTab, setActiveTab] = useState<"installed" | "marketplace">(
+    "installed",
+  );
+  const [marketPacks, setMarketPacks] = useState<PersonaPack[]>(
+    CURATED_PERSONA_PACKS,
+  );
+  const [selectedTag, setSelectedTag] = useState<string>("all");
+  const [remotePackUrl, setRemotePackUrl] = useState("");
+  const [loadingRemotePack, setLoadingRemotePack] = useState(false);
 
-  // refactored already, now it accurate
+  useEffect(() => {
+    fetch("/api/personas")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.packs) && data.packs.length > 0) {
+          setMarketPacks(data.packs);
+        }
+      })
+      .catch(() => {
+        // Keep bundled CURATED_PERSONA_PACKS on network error
+      });
+  }, []);
+
+  const masks = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    if (!q) return allMasks;
+    return allMasks.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.description?.toLowerCase().includes(q) ||
+        m.tags?.some((t) => t.toLowerCase().includes(q)),
+    );
+  }, [allMasks, searchText]);
+
   const onSearch = (text: string) => {
     setSearchText(text);
-    if (text.length > 0) {
-      const result = allMasks.filter((m) =>
-        m.name.toLowerCase().includes(text.toLowerCase()),
+  };
+
+  const allMarketTags = useMemo(() => {
+    const set = new Set<string>();
+    marketPacks.forEach((p) => p.tags.forEach((t) => set.add(t)));
+    return ["all", ...Array.from(set)];
+  }, [marketPacks]);
+
+  const filteredPacks = useMemo(() => {
+    const q = searchText.trim().toLowerCase();
+    return marketPacks.filter((pack) => {
+      const tagMatch = selectedTag === "all" || pack.tags.includes(selectedTag);
+      const queryMatch =
+        !q ||
+        pack.name.toLowerCase().includes(q) ||
+        pack.description.toLowerCase().includes(q) ||
+        pack.tags.some((t) => t.toLowerCase().includes(q)) ||
+        pack.personas.some((p) => p.name.toLowerCase().includes(q));
+      return tagMatch && queryMatch;
+    });
+  }, [marketPacks, selectedTag, searchText]);
+
+  const loadRemotePack = async () => {
+    const url = remotePackUrl.trim();
+    if (!url) {
+      showToast("Enter a remote persona JSON URL");
+      return;
+    }
+    setLoadingRemotePack(true);
+    try {
+      const res = await fetch(`/api/personas?url=${encodeURIComponent(url)}`);
+      const data = await res.json();
+      if (!res.ok || !Array.isArray(data?.packs)) {
+        throw new Error(data?.error || "Failed to load remote pack");
+      }
+      setMarketPacks((prev) => {
+        const existingIds = new Set(data.packs.map((p: PersonaPack) => p.id));
+        return [...data.packs, ...prev.filter((p) => !existingIds.has(p.id))];
+      });
+      setRemotePackUrl("");
+      showToast(`Loaded ${data.packs.length} pack(s) from URL`);
+    } catch (err) {
+      showToast(
+        err instanceof Error ? err.message : "Failed to load remote pack",
       );
-      setSearchMasks(result);
-    } else {
-      setSearchMasks(allMasks);
+    } finally {
+      setLoadingRemotePack(false);
     }
   };
 
@@ -474,26 +546,23 @@ export function MaskPage() {
   const closeMaskModal = () => setEditingMaskId(undefined);
 
   const downloadAll = () => {
-    downloadAs(JSON.stringify(masks.filter((v) => !v.builtin)), FileName.Masks);
+    const pack = maskStore.exportPersonaPack(masks.filter((v) => !v.builtin));
+    downloadAs(JSON.stringify(pack, null, 2), FileName.Masks);
+    showToast(`Exported ${pack.personas.length} custom persona(s)`);
   };
 
   const importFromFile = () => {
     readFromFile().then((content) => {
       try {
-        const importMasks = JSON.parse(content);
-        if (Array.isArray(importMasks)) {
-          for (const mask of importMasks) {
-            if (mask.name) {
-              maskStore.create(mask);
-            }
-          }
-          return;
-        }
-        //if the content is a single mask.
-        if (importMasks.name) {
-          maskStore.create(importMasks);
-        }
-      } catch {}
+        const count = maskStore.importFromJson(content);
+        showToast(
+          count > 0
+            ? `Imported ${count} persona(s)`
+            : "No valid personas found in file",
+        );
+      } catch {
+        showToast("Invalid persona JSON file");
+      }
     });
   };
 
@@ -538,35 +607,63 @@ export function MaskPage() {
         </div>
 
         <div className={styles["mask-page-body"]}>
+          <div className={styles["marketplace-tabs"]}>
+            <button
+              type="button"
+              className={clsx(styles["marketplace-tab"], {
+                [styles.active]: activeTab === "installed",
+              })}
+              onClick={() => setActiveTab("installed")}
+            >
+              Installed Personas ({allMasks.length})
+            </button>
+            <button
+              type="button"
+              className={clsx(styles["marketplace-tab"], {
+                [styles.active]: activeTab === "marketplace",
+              })}
+              onClick={() => setActiveTab("marketplace")}
+            >
+              Persona Marketplace ({marketPacks.length} Packs)
+            </button>
+          </div>
+
           <div className={styles["mask-filter"]}>
             <input
               type="text"
               className={styles["search-bar"]}
-              placeholder={Locale.Mask.Page.Search}
+              placeholder={
+                activeTab === "marketplace"
+                  ? "Search marketplace packs, tags, or personas..."
+                  : Locale.Mask.Page.Search
+              }
+              value={searchText}
               autoFocus
               onInput={(e) => onSearch(e.currentTarget.value)}
             />
-            <Select
-              className={styles["mask-filter-lang"]}
-              value={filterLang ?? Locale.Settings.Lang.All}
-              onChange={(e) => {
-                const value = e.currentTarget.value;
-                if (value === Locale.Settings.Lang.All) {
-                  maskStore.setLanguage(undefined);
-                } else {
-                  maskStore.setLanguage(value as Lang);
-                }
-              }}
-            >
-              <option key="all" value={Locale.Settings.Lang.All}>
-                {Locale.Settings.Lang.All}
-              </option>
-              {AllLangs.map((lang) => (
-                <option value={lang} key={lang}>
-                  {ALL_LANG_OPTIONS[lang]}
+            {activeTab === "installed" && (
+              <Select
+                className={styles["mask-filter-lang"]}
+                value={filterLang ?? Locale.Settings.Lang.All}
+                onChange={(e) => {
+                  const value = e.currentTarget.value;
+                  if (value === Locale.Settings.Lang.All) {
+                    maskStore.setLanguage(undefined);
+                  } else {
+                    maskStore.setLanguage(value as Lang);
+                  }
+                }}
+              >
+                <option key="all" value={Locale.Settings.Lang.All}>
+                  {Locale.Settings.Lang.All}
                 </option>
-              ))}
-            </Select>
+                {AllLangs.map((lang) => (
+                  <option value={lang} key={lang}>
+                    {ALL_LANG_OPTIONS[lang]}
+                  </option>
+                ))}
+              </Select>
+            )}
 
             <IconButton
               className={styles["mask-create"]}
@@ -580,59 +677,203 @@ export function MaskPage() {
             />
           </div>
 
-          <div>
-            {masks.map((m) => (
-              <div className={styles["mask-item"]} key={m.id}>
-                <div className={styles["mask-header"]}>
-                  <div className={styles["mask-icon"]}>
-                    <MaskAvatar avatar={m.avatar} model={m.modelConfig.model} />
-                  </div>
-                  <div className={styles["mask-title"]}>
-                    <div className={styles["mask-name"]}>{m.name}</div>
-                    <div className={clsx(styles["mask-info"], "one-line")}>
-                      {`${Locale.Mask.Item.Info(m.context.length)} / ${
-                        ALL_LANG_OPTIONS[m.lang]
-                      } / ${m.modelConfig.model}`}
+          {activeTab === "marketplace" ? (
+            <>
+              <div className={styles["marketplace-remote-bar"]}>
+                <input
+                  type="text"
+                  placeholder="Install remote persona JSON pack URL (https://...)"
+                  value={remotePackUrl}
+                  onChange={(e) => setRemotePackUrl(e.currentTarget.value)}
+                />
+                <IconButton
+                  icon={<UploadIcon />}
+                  text={loadingRemotePack ? "Loading..." : "Fetch Pack"}
+                  bordered
+                  disabled={loadingRemotePack}
+                  onClick={loadRemotePack}
+                />
+              </div>
+
+              <div className={styles["marketplace-tags"]}>
+                {allMarketTags.map((tag) => (
+                  <button
+                    type="button"
+                    key={tag}
+                    className={clsx(styles["marketplace-tag"], {
+                      [styles.active]: selectedTag === tag,
+                    })}
+                    onClick={() => setSelectedTag(tag)}
+                  >
+                    #{tag}
+                  </button>
+                ))}
+              </div>
+
+              <div className={styles["pack-grid"]}>
+                {filteredPacks.map((pack) => {
+                  const isInstalled = !!maskStore.installedPacks[pack.id];
+                  return (
+                    <div className={styles["pack-card"]} key={pack.id}>
+                      <div className={styles["pack-header"]}>
+                        <div>
+                          <div className={styles["pack-title"]}>
+                            {pack.name} <small>v{pack.version}</small>
+                          </div>
+                          <div className={styles["pack-meta"]}>
+                            by {pack.author} • {pack.personas.length} personas •{" "}
+                            {pack.tags.map((t) => `#${t}`).join(" ")}
+                          </div>
+                        </div>
+                        <div style={{ display: "flex", gap: 8 }}>
+                          <IconButton
+                            icon={<DownloadIcon />}
+                            text="Export JSON"
+                            bordered
+                            onClick={() =>
+                              downloadAs(
+                                JSON.stringify(pack, null, 2),
+                                `${pack.id}.json`,
+                              )
+                            }
+                          />
+                          <IconButton
+                            icon={<AddIcon />}
+                            type={isInstalled ? undefined : "primary"}
+                            text={isInstalled ? "Update Pack" : "Install Pack"}
+                            bordered
+                            onClick={() => {
+                              const count = maskStore.installPersonas(
+                                pack.personas as any,
+                                { id: pack.id, version: pack.version },
+                              );
+                              showToast(
+                                `Installed ${count} persona(s) from ${pack.name}`,
+                              );
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div className={styles["pack-desc"]}>
+                        {pack.description}
+                      </div>
+                      <div className={styles["pack-personas"]}>
+                        {pack.personas.map((p, idx) => (
+                          <div
+                            className={styles["pack-persona-item"]}
+                            key={`${pack.id}-${idx}`}
+                          >
+                            <div>
+                              <div className={styles["pack-persona-top"]}>
+                                <MaskAvatar
+                                  avatar={p.avatar}
+                                  model={p.modelConfig?.model as any}
+                                />
+                                <strong>{p.name}</strong>
+                              </div>
+                              {p.description && (
+                                <div className={styles["pack-persona-desc"]}>
+                                  {p.description}
+                                </div>
+                              )}
+                            </div>
+                            <div className={styles["pack-persona-actions"]}>
+                              <IconButton
+                                icon={<AddIcon />}
+                                text="Install"
+                                onClick={() => {
+                                  maskStore.installPersonas([p as any], {
+                                    id: pack.id,
+                                    version: pack.version,
+                                  });
+                                  showToast(`Installed "${p.name}"`);
+                                }}
+                              />
+                              <IconButton
+                                icon={<AddIcon />}
+                                text="Chat"
+                                type="primary"
+                                onClick={() => {
+                                  const created = maskStore.create({
+                                    ...(p as any),
+                                    sourcePack: pack.id,
+                                  });
+                                  chatStore.newSession(created);
+                                  navigate(Path.Chat);
+                                }}
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <div>
+              {masks.map((m) => (
+                <div className={styles["mask-item"]} key={m.id}>
+                  <div className={styles["mask-header"]}>
+                    <div className={styles["mask-icon"]}>
+                      <MaskAvatar
+                        avatar={m.avatar}
+                        model={m.modelConfig.model}
+                      />
+                    </div>
+                    <div className={styles["mask-title"]}>
+                      <div className={styles["mask-name"]}>{m.name}</div>
+                      <div className={clsx(styles["mask-info"], "one-line")}>
+                        {`${Locale.Mask.Item.Info(m.context.length)} / ${
+                          ALL_LANG_OPTIONS[m.lang]
+                        } / ${m.modelConfig.model}`}
+                        {m.tags?.length
+                          ? ` • ${m.tags.map((t) => `#${t}`).join(" ")}`
+                          : ""}
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className={styles["mask-actions"]}>
-                  <IconButton
-                    icon={<AddIcon />}
-                    text={Locale.Mask.Item.Chat}
-                    onClick={() => {
-                      chatStore.newSession(m);
-                      navigate(Path.Chat);
-                    }}
-                  />
-                  {m.builtin ? (
+                  <div className={styles["mask-actions"]}>
                     <IconButton
-                      icon={<EyeIcon />}
-                      text={Locale.Mask.Item.View}
-                      onClick={() => setEditingMaskId(m.id)}
-                    />
-                  ) : (
-                    <IconButton
-                      icon={<EditIcon />}
-                      text={Locale.Mask.Item.Edit}
-                      onClick={() => setEditingMaskId(m.id)}
-                    />
-                  )}
-                  {!m.builtin && (
-                    <IconButton
-                      icon={<DeleteIcon />}
-                      text={Locale.Mask.Item.Delete}
-                      onClick={async () => {
-                        if (await showConfirm(Locale.Mask.Item.DeleteConfirm)) {
-                          maskStore.delete(m.id);
-                        }
+                      icon={<AddIcon />}
+                      text={Locale.Mask.Item.Chat}
+                      onClick={() => {
+                        chatStore.newSession(m);
+                        navigate(Path.Chat);
                       }}
                     />
-                  )}
+                    {m.builtin ? (
+                      <IconButton
+                        icon={<EyeIcon />}
+                        text={Locale.Mask.Item.View}
+                        onClick={() => setEditingMaskId(m.id)}
+                      />
+                    ) : (
+                      <IconButton
+                        icon={<EditIcon />}
+                        text={Locale.Mask.Item.Edit}
+                        onClick={() => setEditingMaskId(m.id)}
+                      />
+                    )}
+                    {!m.builtin && (
+                      <IconButton
+                        icon={<DeleteIcon />}
+                        text={Locale.Mask.Item.Delete}
+                        onClick={async () => {
+                          if (
+                            await showConfirm(Locale.Mask.Item.DeleteConfirm)
+                          ) {
+                            maskStore.delete(m.id);
+                          }
+                        }}
+                      />
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

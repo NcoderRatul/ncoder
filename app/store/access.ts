@@ -64,9 +64,9 @@ const DEFAULT_AI302_URL = isApp ? AI302_BASE_URL : ApiPath["302.AI"];
 
 const DEFAULT_ACCESS_STATE = {
   accessCode: "",
-  useCustomConfig: false,
+  useCustomConfig: true,
 
-  provider: ServiceProvider.OpenAI,
+  provider: ServiceProvider.WebLLM,
 
   // openai
   openaiUrl: DEFAULT_OPENAI_URL,
@@ -140,7 +140,7 @@ const DEFAULT_ACCESS_STATE = {
   ai302ApiKey: "",
 
   // server config
-  needCode: true,
+  needCode: false,
   hideUserApiKey: false,
   hideBalanceQuery: false,
   disableGPT4: false,
@@ -226,6 +226,10 @@ export const useAccessStore = createPersistStore(
       return ensure(get(), ["siliconflowApiKey"]);
     },
 
+    isValidWebLLM() {
+      return typeof navigator !== "undefined" && "gpu" in navigator;
+    },
+
     isAuthorized() {
       this.fetch();
 
@@ -245,6 +249,7 @@ export const useAccessStore = createPersistStore(
         this.isValidXAI() ||
         this.isValidChatGLM() ||
         this.isValidSiliconFlow() ||
+        this.isValidWebLLM() ||
         !this.enabledAccessControl() ||
         (this.enabledAccessControl() && ensure(get(), ["accessCode"]))
       );
@@ -284,7 +289,7 @@ export const useAccessStore = createPersistStore(
   }),
   {
     name: StoreKey.Access,
-    version: 2,
+    version: 3,
     migrate(persistedState, version) {
       if (version < 2) {
         const state = persistedState as {
@@ -295,6 +300,9 @@ export const useAccessStore = createPersistStore(
         };
         state.openaiApiKey = state.token;
         state.azureApiVersion = "2023-08-01-preview";
+      }
+      if (version < 3) {
+        (persistedState as any).useCustomConfig = true;
       }
 
       return persistedState as any;

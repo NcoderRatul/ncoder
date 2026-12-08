@@ -57,15 +57,15 @@ export const DEFAULT_CONFIG = {
 
   disablePromptHint: false,
 
-  dontShowMaskSplashScreen: false, // dont show splash screen when create chat
+  dontShowMaskSplashScreen: true, // open new chats directly like ChatGPT/Claude
   hideBuiltinMasks: false, // dont add builtin masks
 
   customModels: "",
   models: DEFAULT_MODELS as any as LLMModel[],
 
   modelConfig: {
-    model: "gpt-4o-mini" as ModelType,
-    providerName: "OpenAI" as ServiceProvider,
+    model: "SmolLM2-360M-Instruct-q4f32_1-MLC" as ModelType,
+    providerName: ServiceProvider.WebLLM,
     temperature: 0.5,
     top_p: 1,
     max_tokens: 4000,
@@ -173,17 +173,28 @@ export const useAppConfig = createPersistStore(
         return;
       }
 
+      const incomingProviders = new Set(
+        newModels.map((m) => m?.provider?.id).filter(Boolean),
+      );
       const oldModels = get().models;
       const modelMap: Record<string, LLMModel> = {};
 
       for (const model of oldModels) {
-        model.available = false;
-        modelMap[`${model.name}@${model?.provider?.id}`] = model;
+        // Only reset availability for providers being refreshed; keep other providers (OpenAI, Google, Anthropic, WebLLM) available
+        const shouldReset =
+          !incomingProviders.has("webllm") &&
+          incomingProviders.has(model?.provider?.id);
+        modelMap[`${model.name}@${model?.provider?.id}`] = {
+          ...model,
+          available: shouldReset ? false : model.available,
+        };
       }
 
       for (const model of newModels) {
-        model.available = true;
-        modelMap[`${model.name}@${model?.provider?.id}`] = model;
+        modelMap[`${model.name}@${model?.provider?.id}`] = {
+          ...model,
+          available: true,
+        };
       }
 
       set(() => ({
@@ -195,7 +206,7 @@ export const useAppConfig = createPersistStore(
   }),
   {
     name: StoreKey.Config,
-    version: 4.1,
+    version: 4.5,
 
     merge(persistedState, currentState) {
       const state = persistedState as ChatConfig | undefined;
@@ -203,7 +214,8 @@ export const useAppConfig = createPersistStore(
       const models = currentState.models.slice();
       state.models.forEach((pModel) => {
         const idx = models.findIndex(
-          (v) => v.name === pModel.name && v.provider === pModel.provider,
+          (v) =>
+            v.name === pModel.name && v.provider?.id === pModel.provider?.id,
         );
         if (idx !== -1) models[idx] = pModel;
         else models.push(pModel);
@@ -253,6 +265,31 @@ export const useAppConfig = createPersistStore(
           DEFAULT_CONFIG.modelConfig.compressModel;
         state.modelConfig.compressProviderName =
           DEFAULT_CONFIG.modelConfig.compressProviderName;
+      }
+
+      if (version < 4.3) {
+        if (
+          (state.modelConfig.model === "gpt-4o-mini" &&
+            state.modelConfig.providerName === "OpenAI") ||
+          (state.modelConfig.model === "Llama-3.2-1B-Instruct-q4f16_1-MLC" &&
+            state.modelConfig.providerName === ServiceProvider.WebLLM)
+        ) {
+          state.modelConfig.model =
+            "SmolLM2-360M-Instruct-q4f32_1-MLC" as ModelType;
+          state.modelConfig.providerName = ServiceProvider.WebLLM;
+        }
+      }
+
+      if (version < 4.4 && Array.isArray(state.models)) {
+        // Restore availability of built-in cloud models (OpenAI, Google, Anthropic, etc.) if previously disabled by WebLLM mergeModels
+        state.models = state.models.map((m) => ({
+          ...m,
+          available: true,
+        }));
+      }
+
+      if (version < 4.5) {
+        state.dontShowMaskSplashScreen = true;
       }
 
       return state as any;

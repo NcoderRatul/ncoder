@@ -1,5 +1,10 @@
 [
   {
+    "id": "ncoder-toolkit",
+    "name": "NcoDer Local Toolkit",
+    "schema": "/api/tools/openapi.json"
+  },
+  {
     "id": "dalle3",
     "name": "Dalle3",
     "schema": "https://ghp.ci/https://raw.githubusercontent.com/ChatGPTNextWeb/NextChat-Awesome-Plugins/main/plugins/dalle/openapi.json"

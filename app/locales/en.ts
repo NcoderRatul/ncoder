@@ -9,14 +9,8 @@ const en: LocaleType = {
   WIP: "Coming Soon...",
   Error: {
     Unauthorized: isApp
-      ? `😆 Oops, there's an issue. No worries:
-     \\ 1️⃣ New here? [Click to start chatting now 🚀](${SAAS_CHAT_UTM_URL})
-     \\ 2️⃣ Want to use your own OpenAI resources? [Click here](/#/settings) to change settings ⚙️`
-      : `😆 Oops, there's an issue. Let's fix it:
-     \ 1️⃣ New here? [Click to start chatting now 🚀](${SAAS_CHAT_UTM_URL})
-     \ 2️⃣ Using a private setup? [Click here](/#/auth) to enter your key 🔑
-     \ 3️⃣ Want to use your own OpenAI resources? [Click here](/#/settings) to change settings ⚙️
-     `,
+      ? `Free Local WebGPU mode is ready — or configure a cloud API key in [Settings](/#/settings) ⚙️`
+      : `Free Local WebGPU mode is available with no API key required — select a **WebLLM** model, or configure an optional cloud API key in [Settings](/#/settings) ⚙️`,
   },
   Auth: {
     Return: "Return",
@@ -26,9 +20,9 @@ const en: LocaleType = {
     Input: "access code",
     Confirm: "Confirm",
     Later: "Later",
-    SaasTips: "Too Complex, Use Immediately Now",
+    SaasTips: "Use Free Local WebGPU (No API Key)",
     TopTips:
-      "🥳 NextChat AI launch promotion: Instantly unlock the latest models!",
+      "🥳 NcoDer AI workspace: Local WebGPU, Personas, PDF & Custom Tools!",
   },
   ChatItem: {
     ChatItemCount: (count: number) => `${count} messages`,
@@ -315,10 +309,10 @@ const en: LocaleType = {
     },
     Access: {
       SaasStart: {
-        Title: "Use NextChat AI",
+        Title: "Use NcoDer AI",
         Label: " (Most Cost-Effective Option)",
         SubTitle:
-          "Maintained by NextChat, zero setup needed, unlock the latest models",
+          "Maintained by NcoDer, zero setup needed, unlock the latest models",
         ChatNow: "Start Now",
       },
       AccessCode: {

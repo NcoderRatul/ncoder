@@ -9,10 +9,10 @@ import { GoogleTagManager, GoogleAnalytics } from "@next/third-parties/google";
 import { getServerSideConfig } from "./config/server";
 
 export const metadata: Metadata = {
-  title: "NextChat",
-  description: "Your personal AI assistant.",
+  title: "NcoDer",
+  description: "Your personal AI coding & research workspace.",
   appleWebApp: {
-    title: "NextChat",
+    title: "NcoDer",
     statusBarStyle: "default",
   },
 };

@@ -48,6 +48,9 @@ import PluginIcon from "../icons/plugin.svg";
 import ShortcutkeyIcon from "../icons/shortcutkey.svg";
 import McpToolIcon from "../icons/tool.svg";
 import HeadphoneIcon from "../icons/headphone.svg";
+import { usePdfStore } from "../store/pdf";
+import { PdfSidePanel } from "./pdf-viewer";
+import { useWebLLMStore } from "../store/webllm";
 import {
   BOT_HELLO,
   ChatMessage,
@@ -834,6 +837,11 @@ export function ChatActions(props: {
           />
         )}
         {!isMobileScreen && <MCPAction />}
+        <ChatAction
+          onClick={() => usePdfStore.getState().toggleOpen()}
+          text={"PDF Split"}
+          icon={<PromptIcon />}
+        />
       </>
       <div className={styles["chat-input-actions-end"]}>
         {config.realtimeConfig.enable && (
@@ -1340,7 +1348,10 @@ function _Chat() {
     session.messages.at(0)?.content !== BOT_HELLO.content
   ) {
     const copiedHello = Object.assign({}, BOT_HELLO);
-    if (!accessStore.isAuthorized()) {
+    if (
+      !accessStore.isAuthorized() &&
+      session.mask.modelConfig.providerName !== ServiceProvider.WebLLM
+    ) {
       copiedHello.content = Locale.Error.Unauthorized;
     }
     context.push(copiedHello);
@@ -1679,6 +1690,43 @@ function _Chat() {
   }, [messages, chatStore, navigate, session]);
 
   const [showChatSidePanel, setShowChatSidePanel] = useState(false);
+  const [showHeaderModelSelector, setShowHeaderModelSelector] = useState(false);
+  const pdfStore = usePdfStore();
+  const webllmStore = useWebLLMStore();
+  const headerAllModels = useAllModels();
+  const availableHeaderModels = useMemo(
+    () => headerAllModels.filter((m) => m.available),
+    [headerAllModels],
+  );
+  const currentSessionModel = session.mask.modelConfig.model;
+  const currentSessionProvider =
+    session.mask.modelConfig.providerName || ServiceProvider.WebLLM;
+
+  const switchSessionModel = (
+    model: string,
+    providerName: ServiceProvider,
+    label?: string,
+  ) => {
+    chatStore.updateTargetSession(session, (s) => {
+      s.mask.modelConfig.model = model as ModelType;
+      s.mask.modelConfig.providerName = providerName;
+      s.mask.syncGlobalConfig = false;
+    });
+    showToast(`Switched to ${label || model}`);
+  };
+
+  const needsCloudKey =
+    (currentSessionProvider === ServiceProvider.OpenAI &&
+      !accessStore.openaiApiKey) ||
+    (currentSessionProvider === ServiceProvider.Anthropic &&
+      !accessStore.anthropicApiKey) ||
+    (currentSessionProvider === ServiceProvider.Google &&
+      !accessStore.googleApiKey);
+
+  const showWelcomeScreen =
+    session.messages.length === 0 &&
+    session.mask.context.length === 0 &&
+    !isLoading;
 
   return (
     <>
@@ -1714,6 +1762,21 @@ function _Chat() {
             </div>
           </div>
           <div className="window-actions">
+            {!isMobileScreen && (
+              <div className="window-action-button">
+                <button
+                  type="button"
+                  className={styles["chat-header-model-pill"]}
+                  title="Switch AI Model"
+                  onClick={() => setShowHeaderModelSelector(true)}
+                >
+                  <span>{currentSessionModel}</span>
+                  <span style={{ opacity: 0.65 }}>
+                    ({currentSessionProvider})
+                  </span>
+                </button>
+              </div>
+            )}
             <div className="window-action-button">
               <IconButton
                 icon={<ReloadIcon />}
@@ -1736,6 +1799,15 @@ function _Chat() {
                 />
               </div>
             )}
+            <div className="window-action-button">
+              <IconButton
+                icon={<PromptIcon />}
+                bordered
+                title="Toggle PDF Annotation Split View"
+                type={pdfStore.isOpen ? "primary" : undefined}
+                onClick={() => pdfStore.toggleOpen()}
+              />
+            </div>
             <div className="window-action-button">
               <IconButton
                 icon={<ExportIcon />}
@@ -1768,9 +1840,80 @@ function _Chat() {
             showModal={showPromptModal}
             setShowModal={setShowPromptModal}
           />
+          {showHeaderModelSelector && (
+            <Selector
+              defaultSelectedValue={`${currentSessionModel}@${currentSessionProvider}`}
+              items={availableHeaderModels.map((m) => ({
+                title: `${m.displayName}${
+                  m?.provider?.providerName
+                    ? " (" + m.provider.providerName + ")"
+                    : ""
+                }`,
+                value: `${m.name}@${m?.provider?.providerName}`,
+              }))}
+              onClose={() => setShowHeaderModelSelector(false)}
+              onSelection={(s) => {
+                if (s.length === 0) return;
+                const [model, providerName] = getModelProvider(s[0]);
+                switchSessionModel(
+                  model,
+                  (providerName || ServiceProvider.OpenAI) as ServiceProvider,
+                );
+              }}
+            />
+          )}
         </div>
         <div className={styles["chat-main"]}>
           <div className={styles["chat-body-container"]}>
+            {webllmStore.status === "loading" && (
+              <div
+                style={{
+                  padding: "8px 16px",
+                  borderBottom: "var(--border-in-light)",
+                  background: "var(--second)",
+                  fontSize: 12,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    gap: 8,
+                    fontWeight: 600,
+                  }}
+                >
+                  <span>
+                    ⏳ Downloading local WebGPU model (
+                    {webllmStore.loadingModelId}) — first run only
+                  </span>
+                  <span>{Math.round((webllmStore.progress ?? 0) * 100)}%</span>
+                </div>
+                <div
+                  style={{
+                    height: 6,
+                    borderRadius: 999,
+                    background: "rgba(128,128,128,0.2)",
+                    overflow: "hidden",
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${Math.max(
+                        4,
+                        Math.round((webllmStore.progress ?? 0) * 100),
+                      )}%`,
+                      height: "100%",
+                      background: "var(--primary)",
+                      transition: "width 0.3s ease",
+                    }}
+                  />
+                </div>
+                <div style={{ opacity: 0.75 }}>{webllmStore.progressText}</div>
+              </div>
+            )}
             <div
               className={styles["chat-body"]}
               ref={scrollRef}
@@ -1781,264 +1924,412 @@ function _Chat() {
                 setAutoScroll(false);
               }}
             >
-              {messages
-                // TODO
-                // .filter((m) => !m.isMcpResponse)
-                .map((message, i) => {
-                  const isUser = message.role === "user";
-                  const isContext = i < context.length;
-                  const showActions =
-                    i > 0 &&
-                    !(message.preview || message.content.length === 0) &&
-                    !isContext;
-                  const showTyping = message.preview || message.streaming;
+              {showWelcomeScreen ? (
+                <div className={styles["chat-welcome"]}>
+                  <MaskAvatar
+                    avatar={session.mask.avatar}
+                    model={currentSessionModel}
+                  />
+                  <div className={styles["chat-welcome-title"]}>
+                    How can NcoDer help you today?
+                  </div>
+                  <div className={styles["chat-welcome-sub"]}>
+                    Chat for free locally with WebGPU, or switch to ChatGPT,
+                    Claude, or Gemini using your own API key.
+                  </div>
 
-                  const shouldShowClearContextDivider =
-                    i === clearContextIndex - 1;
+                  <div className={styles["chat-welcome-models"]}>
+                    {[
+                      {
+                        label: "⚡ Free Local (SmolLM2)",
+                        model: "SmolLM2-360M-Instruct-q4f32_1-MLC",
+                        provider: ServiceProvider.WebLLM,
+                      },
+                      {
+                        label: "🧠 ChatGPT (GPT-4o)",
+                        model: "gpt-4o",
+                        provider: ServiceProvider.OpenAI,
+                      },
+                      {
+                        label: "✨ Claude (Sonnet 4)",
+                        model: "claude-sonnet-4-20250514",
+                        provider: ServiceProvider.Anthropic,
+                      },
+                      {
+                        label: "💎 Gemini (2.5 Flash)",
+                        model: "gemini-2.5-flash",
+                        provider: ServiceProvider.Google,
+                      },
+                    ].map((opt) => {
+                      const active =
+                        currentSessionModel === opt.model &&
+                        currentSessionProvider === opt.provider;
+                      return (
+                        <button
+                          type="button"
+                          key={opt.label}
+                          className={clsx(styles["chat-model-chip"], {
+                            [styles.active]: active,
+                          })}
+                          onClick={() =>
+                            switchSessionModel(
+                              opt.model,
+                              opt.provider,
+                              opt.label,
+                            )
+                          }
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
 
-                  return (
-                    <Fragment key={message.id}>
-                      <div
-                        className={
-                          isUser
-                            ? styles["chat-message-user"]
-                            : styles["chat-message"]
-                        }
+                  {needsCloudKey && (
+                    <div className={styles["chat-welcome-key-hint"]}>
+                      <span>
+                        {currentSessionProvider} requires an API key to send
+                        messages.
+                      </span>
+                      <button
+                        type="button"
+                        className={styles["chat-model-chip"]}
+                        onClick={() => navigate(Path.Settings)}
                       >
-                        <div className={styles["chat-message-container"]}>
-                          <div className={styles["chat-message-header"]}>
-                            <div className={styles["chat-message-avatar"]}>
-                              <div className={styles["chat-message-edit"]}>
-                                <IconButton
-                                  icon={<EditIcon />}
-                                  aria={Locale.Chat.Actions.Edit}
-                                  onClick={async () => {
-                                    const newMessage = await showPrompt(
-                                      Locale.Chat.Actions.Edit,
-                                      getMessageTextContent(message),
-                                      10,
-                                    );
-                                    let newContent:
-                                      | string
-                                      | MultimodalContent[] = newMessage;
-                                    const images = getMessageImages(message);
-                                    if (images.length > 0) {
-                                      newContent = [
-                                        { type: "text", text: newMessage },
-                                      ];
-                                      for (let i = 0; i < images.length; i++) {
-                                        newContent.push({
-                                          type: "image_url",
-                                          image_url: {
-                                            url: images[i],
-                                          },
-                                        });
-                                      }
-                                    }
-                                    chatStore.updateTargetSession(
-                                      session,
-                                      (session) => {
-                                        const m = session.mask.context
-                                          .concat(session.messages)
-                                          .find((m) => m.id === message.id);
-                                        if (m) {
-                                          m.content = newContent;
+                        Add Key in Settings
+                      </button>
+                    </div>
+                  )}
+
+                  <div className={styles["chat-welcome-grid"]}>
+                    <button
+                      type="button"
+                      className={styles["chat-welcome-card"]}
+                      onClick={() =>
+                        doSubmit(
+                          "Explain how async/await works in TypeScript with a clear code example.",
+                        )
+                      }
+                    >
+                      <div className={styles["card-title"]}>
+                        Explain &amp; Write Code
+                      </div>
+                      <div className={styles["card-desc"]}>
+                        Ask for TypeScript, Python, SQL, or debugging help with
+                        clean markdown snippets.
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      className={styles["chat-welcome-card"]}
+                      onClick={() =>
+                        doSubmit(
+                          "Give me a concise 5-step checklist to review a pull request for bugs and security issues.",
+                        )
+                      }
+                    >
+                      <div className={styles["card-title"]}>
+                        Code Review Checklist
+                      </div>
+                      <div className={styles["card-desc"]}>
+                        Audit logic, edge cases, performance, and API security
+                        issues.
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      className={styles["chat-welcome-card"]}
+                      onClick={() => pdfStore.setOpen(true)}
+                    >
+                      <div className={styles["card-title"]}>
+                        Open PDF Split View
+                      </div>
+                      <div className={styles["card-desc"]}>
+                        Read and highlight any PDF side-by-side and quote
+                        passages into chat.
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      className={styles["chat-welcome-card"]}
+                      onClick={() => navigate(Path.Masks)}
+                    >
+                      <div className={styles["card-title"]}>
+                        Persona Marketplace
+                      </div>
+                      <div className={styles["card-desc"]}>
+                        Install specialist AI coding, research, and local WebGPU
+                        personas.
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                messages
+                  // TODO
+                  // .filter((m) => !m.isMcpResponse)
+                  .map((message, i) => {
+                    const isUser = message.role === "user";
+                    const isContext = i < context.length;
+                    const showActions =
+                      i > 0 &&
+                      !(message.preview || message.content.length === 0) &&
+                      !isContext;
+                    const showTyping = message.preview || message.streaming;
+
+                    const shouldShowClearContextDivider =
+                      i === clearContextIndex - 1;
+
+                    return (
+                      <Fragment key={message.id}>
+                        <div
+                          className={
+                            isUser
+                              ? styles["chat-message-user"]
+                              : styles["chat-message"]
+                          }
+                        >
+                          <div className={styles["chat-message-container"]}>
+                            <div className={styles["chat-message-header"]}>
+                              <div className={styles["chat-message-avatar"]}>
+                                <div className={styles["chat-message-edit"]}>
+                                  <IconButton
+                                    icon={<EditIcon />}
+                                    aria={Locale.Chat.Actions.Edit}
+                                    onClick={async () => {
+                                      const newMessage = await showPrompt(
+                                        Locale.Chat.Actions.Edit,
+                                        getMessageTextContent(message),
+                                        10,
+                                      );
+                                      let newContent:
+                                        | string
+                                        | MultimodalContent[] = newMessage;
+                                      const images = getMessageImages(message);
+                                      if (images.length > 0) {
+                                        newContent = [
+                                          { type: "text", text: newMessage },
+                                        ];
+                                        for (
+                                          let i = 0;
+                                          i < images.length;
+                                          i++
+                                        ) {
+                                          newContent.push({
+                                            type: "image_url",
+                                            image_url: {
+                                              url: images[i],
+                                            },
+                                          });
                                         }
-                                      },
-                                    );
-                                  }}
-                                ></IconButton>
-                              </div>
-                              {isUser ? (
-                                <Avatar avatar={config.avatar} />
-                              ) : (
-                                <>
-                                  {["system"].includes(message.role) ? (
-                                    <Avatar avatar="2699-fe0f" />
-                                  ) : (
-                                    <MaskAvatar
-                                      avatar={session.mask.avatar}
-                                      model={
-                                        message.model ||
-                                        session.mask.modelConfig.model
                                       }
-                                    />
-                                  )}
-                                </>
+                                      chatStore.updateTargetSession(
+                                        session,
+                                        (session) => {
+                                          const m = session.mask.context
+                                            .concat(session.messages)
+                                            .find((m) => m.id === message.id);
+                                          if (m) {
+                                            m.content = newContent;
+                                          }
+                                        },
+                                      );
+                                    }}
+                                  ></IconButton>
+                                </div>
+                                {isUser ? (
+                                  <Avatar avatar={config.avatar} />
+                                ) : (
+                                  <>
+                                    {["system"].includes(message.role) ? (
+                                      <Avatar avatar="2699-fe0f" />
+                                    ) : (
+                                      <MaskAvatar
+                                        avatar={session.mask.avatar}
+                                        model={
+                                          message.model ||
+                                          session.mask.modelConfig.model
+                                        }
+                                      />
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                              {!isUser && (
+                                <div className={styles["chat-model-name"]}>
+                                  {message.model}
+                                </div>
                               )}
-                            </div>
-                            {!isUser && (
-                              <div className={styles["chat-model-name"]}>
-                                {message.model}
-                              </div>
-                            )}
 
-                            {showActions && (
-                              <div className={styles["chat-message-actions"]}>
-                                <div className={styles["chat-input-actions"]}>
-                                  {message.streaming ? (
-                                    <ChatAction
-                                      text={Locale.Chat.Actions.Stop}
-                                      icon={<StopIcon />}
-                                      onClick={() =>
-                                        onUserStop(message.id ?? i)
-                                      }
-                                    />
-                                  ) : (
-                                    <>
+                              {showActions && (
+                                <div className={styles["chat-message-actions"]}>
+                                  <div className={styles["chat-input-actions"]}>
+                                    {message.streaming ? (
                                       <ChatAction
-                                        text={Locale.Chat.Actions.Retry}
-                                        icon={<ResetIcon />}
-                                        onClick={() => onResend(message)}
-                                      />
-
-                                      <ChatAction
-                                        text={Locale.Chat.Actions.Delete}
-                                        icon={<DeleteIcon />}
+                                        text={Locale.Chat.Actions.Stop}
+                                        icon={<StopIcon />}
                                         onClick={() =>
-                                          onDelete(message.id ?? i)
+                                          onUserStop(message.id ?? i)
                                         }
                                       />
-
-                                      <ChatAction
-                                        text={Locale.Chat.Actions.Pin}
-                                        icon={<PinIcon />}
-                                        onClick={() => onPinMessage(message)}
-                                      />
-                                      <ChatAction
-                                        text={Locale.Chat.Actions.Copy}
-                                        icon={<CopyIcon />}
-                                        onClick={() =>
-                                          copyToClipboard(
-                                            getMessageTextContent(message),
-                                          )
-                                        }
-                                      />
-                                      {config.ttsConfig.enable && (
+                                    ) : (
+                                      <>
                                         <ChatAction
-                                          text={
-                                            speechStatus
-                                              ? Locale.Chat.Actions.StopSpeech
-                                              : Locale.Chat.Actions.Speech
-                                          }
-                                          icon={
-                                            speechStatus ? (
-                                              <SpeakStopIcon />
-                                            ) : (
-                                              <SpeakIcon />
-                                            )
-                                          }
+                                          text={Locale.Chat.Actions.Retry}
+                                          icon={<ResetIcon />}
+                                          onClick={() => onResend(message)}
+                                        />
+
+                                        <ChatAction
+                                          text={Locale.Chat.Actions.Delete}
+                                          icon={<DeleteIcon />}
                                           onClick={() =>
-                                            openaiSpeech(
+                                            onDelete(message.id ?? i)
+                                          }
+                                        />
+
+                                        <ChatAction
+                                          text={Locale.Chat.Actions.Pin}
+                                          icon={<PinIcon />}
+                                          onClick={() => onPinMessage(message)}
+                                        />
+                                        <ChatAction
+                                          text={Locale.Chat.Actions.Copy}
+                                          icon={<CopyIcon />}
+                                          onClick={() =>
+                                            copyToClipboard(
                                               getMessageTextContent(message),
                                             )
                                           }
                                         />
-                                      )}
-                                    </>
-                                  )}
+                                        {config.ttsConfig.enable && (
+                                          <ChatAction
+                                            text={
+                                              speechStatus
+                                                ? Locale.Chat.Actions.StopSpeech
+                                                : Locale.Chat.Actions.Speech
+                                            }
+                                            icon={
+                                              speechStatus ? (
+                                                <SpeakStopIcon />
+                                              ) : (
+                                                <SpeakIcon />
+                                              )
+                                            }
+                                            onClick={() =>
+                                              openaiSpeech(
+                                                getMessageTextContent(message),
+                                              )
+                                            }
+                                          />
+                                        )}
+                                      </>
+                                    )}
+                                  </div>
                                 </div>
+                              )}
+                            </div>
+                            {message?.tools?.length == 0 && showTyping && (
+                              <div className={styles["chat-message-status"]}>
+                                {Locale.Chat.Typing}
                               </div>
                             )}
-                          </div>
-                          {message?.tools?.length == 0 && showTyping && (
-                            <div className={styles["chat-message-status"]}>
-                              {Locale.Chat.Typing}
-                            </div>
-                          )}
-                          {/*@ts-ignore*/}
-                          {message?.tools?.length > 0 && (
-                            <div className={styles["chat-message-tools"]}>
-                              {message?.tools?.map((tool) => (
-                                <div
-                                  key={tool.id}
-                                  title={tool?.errorMsg}
-                                  className={styles["chat-message-tool"]}
-                                >
-                                  {tool.isError === false ? (
-                                    <ConfirmIcon />
-                                  ) : tool.isError === true ? (
-                                    <CloseIcon />
-                                  ) : (
-                                    <LoadingButtonIcon />
-                                  )}
-                                  <span>{tool?.function?.name}</span>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                          <div className={styles["chat-message-item"]}>
-                            <Markdown
-                              key={message.streaming ? "loading" : "done"}
-                              content={getMessageTextContent(message)}
-                              loading={
-                                (message.preview || message.streaming) &&
-                                message.content.length === 0 &&
-                                !isUser
-                              }
-                              //   onContextMenu={(e) => onRightClick(e, message)} // hard to use
-                              onDoubleClickCapture={() => {
-                                if (!isMobileScreen) return;
-                                setUserInput(getMessageTextContent(message));
-                              }}
-                              fontSize={fontSize}
-                              fontFamily={fontFamily}
-                              parentRef={scrollRef}
-                              defaultShow={i >= messages.length - 6}
-                            />
-                            {getMessageImages(message).length == 1 && (
-                              <img
-                                className={styles["chat-message-item-image"]}
-                                src={getMessageImages(message)[0]}
-                                alt=""
-                              />
+                            {/*@ts-ignore*/}
+                            {message?.tools?.length > 0 && (
+                              <div className={styles["chat-message-tools"]}>
+                                {message?.tools?.map((tool) => (
+                                  <div
+                                    key={tool.id}
+                                    title={tool?.errorMsg}
+                                    className={styles["chat-message-tool"]}
+                                  >
+                                    {tool.isError === false ? (
+                                      <ConfirmIcon />
+                                    ) : tool.isError === true ? (
+                                      <CloseIcon />
+                                    ) : (
+                                      <LoadingButtonIcon />
+                                    )}
+                                    <span>{tool?.function?.name}</span>
+                                  </div>
+                                ))}
+                              </div>
                             )}
-                            {getMessageImages(message).length > 1 && (
-                              <div
-                                className={styles["chat-message-item-images"]}
-                                style={
-                                  {
-                                    "--image-count":
-                                      getMessageImages(message).length,
-                                  } as React.CSSProperties
+                            <div className={styles["chat-message-item"]}>
+                              <Markdown
+                                key={message.streaming ? "loading" : "done"}
+                                content={getMessageTextContent(message)}
+                                loading={
+                                  (message.preview || message.streaming) &&
+                                  message.content.length === 0 &&
+                                  !isUser
                                 }
-                              >
-                                {getMessageImages(message).map(
-                                  (image, index) => {
-                                    return (
-                                      <img
-                                        className={
-                                          styles[
-                                            "chat-message-item-image-multi"
-                                          ]
-                                        }
-                                        key={index}
-                                        src={image}
-                                        alt=""
-                                      />
-                                    );
-                                  },
-                                )}
+                                //   onContextMenu={(e) => onRightClick(e, message)} // hard to use
+                                onDoubleClickCapture={() => {
+                                  if (!isMobileScreen) return;
+                                  setUserInput(getMessageTextContent(message));
+                                }}
+                                fontSize={fontSize}
+                                fontFamily={fontFamily}
+                                parentRef={scrollRef}
+                                defaultShow={i >= messages.length - 6}
+                              />
+                              {getMessageImages(message).length == 1 && (
+                                <img
+                                  className={styles["chat-message-item-image"]}
+                                  src={getMessageImages(message)[0]}
+                                  alt=""
+                                />
+                              )}
+                              {getMessageImages(message).length > 1 && (
+                                <div
+                                  className={styles["chat-message-item-images"]}
+                                  style={
+                                    {
+                                      "--image-count":
+                                        getMessageImages(message).length,
+                                    } as React.CSSProperties
+                                  }
+                                >
+                                  {getMessageImages(message).map(
+                                    (image, index) => {
+                                      return (
+                                        <img
+                                          className={
+                                            styles[
+                                              "chat-message-item-image-multi"
+                                            ]
+                                          }
+                                          key={index}
+                                          src={image}
+                                          alt=""
+                                        />
+                                      );
+                                    },
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                            {message?.audio_url && (
+                              <div className={styles["chat-message-audio"]}>
+                                <audio src={message.audio_url} controls />
                               </div>
                             )}
-                          </div>
-                          {message?.audio_url && (
-                            <div className={styles["chat-message-audio"]}>
-                              <audio src={message.audio_url} controls />
-                            </div>
-                          )}
 
-                          <div className={styles["chat-message-action-date"]}>
-                            {isContext
-                              ? Locale.Chat.IsContext
-                              : message.date.toLocaleString()}
+                            <div className={styles["chat-message-action-date"]}>
+                              {isContext
+                                ? Locale.Chat.IsContext
+                                : message.date.toLocaleString()}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                      {shouldShowClearContextDivider && <ClearContextDivider />}
-                    </Fragment>
-                  );
-                })}
+                        {shouldShowClearContextDivider && (
+                          <ClearContextDivider />
+                        )}
+                      </Fragment>
+                    );
+                  })
+              )}
             </div>
             <div className={styles["chat-input-panel"]}>
               <PromptHints
@@ -2127,6 +2418,22 @@ function _Chat() {
               </label>
             </div>
           </div>
+          {pdfStore.isOpen && (
+            <div className={styles["pdf-side-panel"]}>
+              <PdfSidePanel
+                onClose={() => pdfStore.setOpen(false)}
+                onQuoteToChat={(quote) => {
+                  setUserInput((prev) =>
+                    prev.trim() ? `${prev}\n\n${quote}` : quote,
+                  );
+                  inputRef.current?.focus();
+                }}
+                onAskInChat={(promptText) => {
+                  doSubmit(promptText);
+                }}
+              />
+            </div>
+          )}
           <div
             className={clsx(styles["chat-side-panel"], {
               [styles["mobile"]]: isMobileScreen,

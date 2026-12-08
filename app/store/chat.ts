@@ -497,12 +497,21 @@ export const useChatStore = createPersistStore(
           },
           onError(error) {
             const isAborted = error.message?.includes?.("aborted");
-            botMessage.content +=
-              "\n\n" +
-              prettyObject({
-                error: true,
-                message: error.message,
-              });
+            const isAuthErr =
+              /api key|unauthorized|401|incorrect api key|authentication/i.test(
+                error.message || "",
+              );
+            if (isAuthErr) {
+              botMessage.content +=
+                "\n\n> **API key needed** for this cloud model. Add your key in [Settings](/#/settings) or switch to **WebLLM** (free local WebGPU, no key required).";
+            } else {
+              botMessage.content +=
+                "\n\n" +
+                prettyObject({
+                  error: true,
+                  message: error.message,
+                });
+            }
             botMessage.streaming = false;
             userMessage.isError = !isAborted;
             botMessage.isError = !isAborted;
@@ -549,11 +558,14 @@ export const useChatStore = createPersistStore(
         // in-context prompts
         const contextPrompts = session.mask.context.slice();
 
-        // system prompts, to get close to OpenAI Web ChatGPT
+        // system prompts, to get close to OpenAI Web ChatGPT / local WebLLM chat quality
+        const isWebLLM =
+          session.mask.modelConfig.providerName === ServiceProvider.WebLLM;
         const shouldInjectSystemPrompts =
           modelConfig.enableInjectSystemPrompts &&
           (session.mask.modelConfig.model.startsWith("gpt-") ||
-            session.mask.modelConfig.model.startsWith("chatgpt-"));
+            session.mask.modelConfig.model.startsWith("chatgpt-") ||
+            (isWebLLM && contextPrompts.length === 0));
 
         const mcpEnabled = await isMcpEnabled();
         const mcpSystemPrompt = mcpEnabled
@@ -563,14 +575,16 @@ export const useChatStore = createPersistStore(
         var systemPrompts: ChatMessage[] = [];
 
         if (shouldInjectSystemPrompts) {
+          const baseSystem = isWebLLM
+            ? "You are NcoDer, a helpful, accurate, and concise AI assistant. Format code in markdown blocks and answer clearly."
+            : fillTemplateWith("", {
+                ...modelConfig,
+                template: DEFAULT_SYSTEM_TEMPLATE,
+              });
           systemPrompts = [
             createMessage({
               role: "system",
-              content:
-                fillTemplateWith("", {
-                  ...modelConfig,
-                  template: DEFAULT_SYSTEM_TEMPLATE,
-                }) + mcpSystemPrompt,
+              content: baseSystem + mcpSystemPrompt,
             }),
           ];
         } else if (mcpEnabled) {
@@ -866,7 +880,7 @@ export const useChatStore = createPersistStore(
   },
   {
     name: StoreKey.Chat,
-    version: 3.3,
+    version: 3.5,
     migrate(persistedState, version) {
       const state = persistedState as any;
       const newState = JSON.parse(
@@ -928,6 +942,27 @@ export const useChatStore = createPersistStore(
           const config = useAppConfig.getState();
           s.mask.modelConfig.compressModel = "";
           s.mask.modelConfig.compressProviderName = "";
+        });
+      }
+
+      // switch unconfigured or Llama-1B empty sessions to fast SmolLM2-360M WebLLM
+      if (version < 3.5) {
+        newState.sessions.forEach((s) => {
+          const isUnconfiguredOpenAI =
+            s.mask?.modelConfig?.model === "gpt-4o-mini" &&
+            s.mask?.modelConfig?.providerName === "OpenAI";
+          const isOldDefaultWebLLM =
+            s.mask?.modelConfig?.model ===
+              "Llama-3.2-1B-Instruct-q4f16_1-MLC" &&
+            s.mask?.modelConfig?.providerName === ServiceProvider.WebLLM;
+          if (
+            (isUnconfiguredOpenAI && s.messages.length === 0) ||
+            isOldDefaultWebLLM
+          ) {
+            s.mask.modelConfig.model =
+              "SmolLM2-360M-Instruct-q4f32_1-MLC" as ModelType;
+            s.mask.modelConfig.providerName = ServiceProvider.WebLLM;
+          }
         });
       }
 
