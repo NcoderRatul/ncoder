@@ -19,6 +19,7 @@ import {
   createMessage,
   ModelConfig,
   ModelType,
+  useAccessStore,
   useAppConfig,
   useChatStore,
 } from "../store";
@@ -47,9 +48,10 @@ import {
 } from "../utils";
 import { Updater } from "../typing";
 import { ModelConfigList } from "./model-config";
-import { FileName, Path } from "../constant";
+import { ACCESS_CODE_PREFIX, FileName, Path } from "../constant";
 import { BUILTIN_MASK_STORE } from "../masks";
 import { CURATED_PERSONA_PACKS, PersonaPack } from "../masks/marketplace";
+import { sanitizePersonaPayload } from "../lib/persona-sanitizer";
 import {
   DragDropContext,
   Droppable,
@@ -463,9 +465,19 @@ export function MaskPage() {
   const [selectedTag, setSelectedTag] = useState<string>("all");
   const [remotePackUrl, setRemotePackUrl] = useState("");
   const [loadingRemotePack, setLoadingRemotePack] = useState(false);
+  const [pendingImportReview, setPendingImportReview] = useState<{
+    sourceLabel: string;
+    packs: PersonaPack[];
+    warnings: string[];
+    addToMarketplace?: boolean;
+  } | null>(null);
 
   useEffect(() => {
-    fetch("/api/personas")
+    const accessCode = useAccessStore.getState().accessCode?.trim();
+    if (!accessCode) return;
+    fetch("/api/personas", {
+      headers: { Authorization: `Bearer ${ACCESS_CODE_PREFIX}${accessCode}` },
+    })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (Array.isArray(data?.packs) && data.packs.length > 0) {
@@ -473,7 +485,7 @@ export function MaskPage() {
         }
       })
       .catch(() => {
-        // Keep bundled CURATED_PERSONA_PACKS on network error
+        // Keep bundled CURATED_PERSONA_PACKS on network/auth error
       });
   }, []);
 
@@ -520,17 +532,28 @@ export function MaskPage() {
     }
     setLoadingRemotePack(true);
     try {
-      const res = await fetch(`/api/personas?url=${encodeURIComponent(url)}`);
+      const accessCode = useAccessStore.getState().accessCode?.trim();
+      const res = await fetch(`/api/personas?url=${encodeURIComponent(url)}`, {
+        headers: accessCode
+          ? { Authorization: `Bearer ${ACCESS_CODE_PREFIX}${accessCode}` }
+          : undefined,
+      });
       const data = await res.json();
+      if (res.status === 401) {
+        throw new Error(
+          "Access code required: configure CODE on server and enter it in Settings.",
+        );
+      }
       if (!res.ok || !Array.isArray(data?.packs)) {
         throw new Error(data?.error || "Failed to load remote pack");
       }
-      setMarketPacks((prev) => {
-        const existingIds = new Set(data.packs.map((p: PersonaPack) => p.id));
-        return [...data.packs, ...prev.filter((p) => !existingIds.has(p.id))];
+      setPendingImportReview({
+        sourceLabel: url,
+        packs: data.packs,
+        warnings: Array.isArray(data.warnings) ? data.warnings : [],
+        addToMarketplace: true,
       });
       setRemotePackUrl("");
-      showToast(`Loaded ${data.packs.length} pack(s) from URL`);
     } catch (err) {
       showToast(
         err instanceof Error ? err.message : "Failed to load remote pack",
@@ -554,12 +577,17 @@ export function MaskPage() {
   const importFromFile = () => {
     readFromFile().then((content) => {
       try {
-        const count = maskStore.importFromJson(content);
-        showToast(
-          count > 0
-            ? `Imported ${count} persona(s)`
-            : "No valid personas found in file",
-        );
+        const parsed = JSON.parse(content);
+        const { packs, warnings } = sanitizePersonaPayload(parsed);
+        if (packs.length === 0) {
+          showToast("No valid personas found in file");
+          return;
+        }
+        setPendingImportReview({
+          sourceLabel: "Imported JSON file",
+          packs: packs as unknown as PersonaPack[],
+          warnings,
+        });
       } catch {
         showToast("Invalid persona JSON file");
       }
@@ -876,6 +904,116 @@ export function MaskPage() {
           )}
         </div>
       </div>
+
+      {pendingImportReview && (
+        <div className="modal-mask">
+          <Modal
+            title="Review Imported Persona Instructions"
+            onClose={() => setPendingImportReview(null)}
+            actions={[
+              <IconButton
+                key="cancel"
+                icon={<CloseIcon />}
+                text={Locale.UI.Cancel}
+                bordered
+                onClick={() => setPendingImportReview(null)}
+              />,
+              <IconButton
+                key="approve"
+                icon={<AddIcon />}
+                type="primary"
+                text="Approve & Install"
+                onClick={() => {
+                  let count = 0;
+                  for (const pack of pendingImportReview.packs) {
+                    count += maskStore.installPersonas(pack.personas as any, {
+                      id: pack.id,
+                      version: pack.version,
+                    });
+                  }
+                  if (pendingImportReview.addToMarketplace) {
+                    setMarketPacks((prev) => {
+                      const existingIds = new Set(
+                        pendingImportReview.packs.map((p) => p.id),
+                      );
+                      return [
+                        ...pendingImportReview.packs,
+                        ...prev.filter((p) => !existingIds.has(p.id)),
+                      ];
+                    });
+                  }
+                  setPendingImportReview(null);
+                  showToast(`Installed ${count} sanitized persona(s)`);
+                }}
+              />,
+            ]}
+          >
+            <div style={{ fontSize: 12, marginBottom: 10, opacity: 0.8 }}>
+              Source: <strong>{pendingImportReview.sourceLabel}</strong>. All
+              imported personas have <code>hideContext</code> disabled and
+              auto-attached plugins stripped. Review their system instructions
+              below before installing:
+            </div>
+            {pendingImportReview.warnings.length > 0 && (
+              <div
+                style={{
+                  padding: "8px 12px",
+                  borderRadius: 8,
+                  marginBottom: 12,
+                  border: "1px solid #eab308",
+                  background: "rgba(234, 179, 8, 0.12)",
+                  fontSize: 12,
+                }}
+              >
+                <strong>Security Notices:</strong>
+                <ul style={{ margin: "6px 0 0 16px", padding: 0 }}>
+                  {pendingImportReview.warnings.map((w, idx) => (
+                    <li key={idx}>{w}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              {pendingImportReview.packs.flatMap((pack) =>
+                pack.personas.map((p, idx) => (
+                  <div
+                    key={`${pack.id}-${idx}`}
+                    style={{
+                      border: "var(--border-in-light)",
+                      borderRadius: 8,
+                      padding: 10,
+                      fontSize: 12,
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, marginBottom: 4 }}>
+                      {p.name}{" "}
+                      <span style={{ opacity: 0.6 }}>
+                        ({p.context?.length ?? 0} prompt(s))
+                      </span>
+                    </div>
+                    {p.context?.map((msg, mIdx) => (
+                      <pre
+                        key={mIdx}
+                        style={{
+                          whiteSpace: "pre-wrap",
+                          margin: "4px 0",
+                          padding: 6,
+                          borderRadius: 6,
+                          background: "var(--second)",
+                          fontFamily: "inherit",
+                        }}
+                      >
+                        <strong>[{msg.role}]</strong>{" "}
+                        {getMessageTextContent(msg)}
+                      </pre>
+                    ))}
+                  </div>
+                )),
+              )}
+            </div>
+          </Modal>
+        </div>
+      )}
 
       {editingMask && (
         <div className="modal-mask">

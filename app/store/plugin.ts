@@ -1,5 +1,5 @@
 import OpenAPIClientAxios from "openapi-client-axios";
-import { StoreKey } from "../constant";
+import { ACCESS_CODE_PREFIX, StoreKey } from "../constant";
 import { nanoid } from "nanoid";
 import { createPersistStore } from "../utils/store";
 import { getClientConfig } from "../config/client";
@@ -62,6 +62,10 @@ export const FunctionToolService = {
     };
     if (authLocation == "header") {
       headers[headerName] = tokenValue;
+    }
+    const accessCode = useAccessStore.getState().accessCode?.trim();
+    if ((isLocalRoute || !isApp) && accessCode && !headers["Authorization"]) {
+      headers["Authorization"] = `Bearer ${ACCESS_CODE_PREFIX}${accessCode}`;
     }
     // try using openaiApiKey for Dalle3 Plugin.
     if (!tokenValue && plugin.id === "dalle3") {
@@ -242,13 +246,23 @@ export const usePluginStore = createPersistStore(
         .then((res) => res.json())
         .catch(() => [])
         .then((res) => {
+          const accessCode = useAccessStore.getState().accessCode?.trim();
+          const authHeaders: HeadersInit = accessCode
+            ? { Authorization: `Bearer ${ACCESS_CODE_PREFIX}${accessCode}` }
+            : {};
           Promise.all(
             res.map((item: any) =>
               // skip get schema
               state.get(item.id)
                 ? item
-                : fetch(item.schema)
-                    .then((res) => res.text())
+                : fetch(item.schema, {
+                    headers:
+                      typeof item.schema === "string" &&
+                      item.schema.startsWith("/api/")
+                        ? authHeaders
+                        : undefined,
+                  })
+                    .then((res) => (res.ok ? res.text() : ""))
                     .then((content) => ({
                       ...item,
                       content,

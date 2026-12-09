@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireServerAuth } from "../../require-auth";
 
 type Token =
   | { type: "num"; value: number }
@@ -205,14 +206,17 @@ function evaluateExpression(expr: string): number {
 }
 
 export async function POST(req: NextRequest) {
+  const authErr = requireServerAuth(req);
+  if (authErr) return authErr;
+
   try {
     const body = await req.json();
     const expression =
       typeof body?.expression === "string" ? body.expression.trim() : "";
 
-    if (!expression) {
+    if (!expression || expression.length > 500) {
       return NextResponse.json(
-        { error: "Missing required 'expression' field." },
+        { error: "Missing or overly long 'expression' field." },
         { status: 400 },
       );
     }

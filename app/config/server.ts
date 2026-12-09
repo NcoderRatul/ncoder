@@ -96,6 +96,7 @@ declare global {
       DEFAULT_INPUT_TEMPLATE?: string;
 
       ENABLE_MCP?: string; // enable mcp functionality
+      DISABLE_ACCESS_CODE?: string; // explicitly disable default access control
     }
   }
 }
@@ -180,6 +181,19 @@ export const getServerSideConfig = () => {
     process.env.WHITE_WEBDAV_ENDPOINTS ?? ""
   ).split(",");
 
+  const dynamicCodes = (() => {
+    const code = process.env.CODE;
+    try {
+      const codes = (code?.split(",") ?? [])
+        .map((v) => v.trim())
+        .filter((v) => !!v)
+        .map((v) => md5.hash(v));
+      return new Set(codes);
+    } catch {
+      return ACCESS_CODES;
+    }
+  })();
+
   return {
     baseUrl: process.env.BASE_URL,
     apiKey: getApiKey(process.env.OPENAI_API_KEY),
@@ -258,9 +272,9 @@ export const getServerSideConfig = () => {
     gtmId: process.env.GTM_ID,
     gaId: process.env.GA_ID || DEFAULT_GA_ID,
 
-    needCode: ACCESS_CODES.size > 0,
+    needCode: process.env.DISABLE_ACCESS_CODE !== "1",
     code: process.env.CODE,
-    codes: ACCESS_CODES,
+    codes: dynamicCodes,
 
     proxyUrl: process.env.PROXY_URL,
     isVercel: !!process.env.VERCEL,

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PDFDocumentLoadingTask, PDFDocumentProxy } from "pdfjs-dist";
 import styles from "./pdf-viewer.module.scss";
 import { AnnotationColor, PdfAnnotation, usePdfStore } from "../store/pdf";
 import { showToast } from "./ui-lib";
@@ -36,18 +36,47 @@ export function PdfSidePanel({
   const [loadingDoc, setLoadingDoc] = useState(false);
   const [dragging, setDragging] = useState(false);
 
+  const pdfDocRef = useRef<PDFDocumentProxy | null>(null);
+  const loadingTaskRef = useRef<PDFDocumentLoadingTask | null>(null);
+
   const docAnnotations = pdfStore.annotations.filter(
     (a) => a.docName === docName,
   );
+
+  const releaseActivePdf = useCallback(async () => {
+    if (pdfDocRef.current) {
+      await pdfDocRef.current.cleanup(false).catch(() => {});
+      pdfDocRef.current = null;
+    }
+    if (loadingTaskRef.current) {
+      await loadingTaskRef.current.destroy().catch(() => {});
+      loadingTaskRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      // Release PDF.js document, worker buffers, and canvas bitmap on unmount
+      void releaseActivePdf();
+      if (canvasRef.current) {
+        canvasRef.current.width = 0;
+        canvasRef.current.height = 0;
+      }
+    };
+  }, [releaseActivePdf]);
 
   const loadPdfBuffer = useCallback(
     async (buffer: ArrayBuffer, name: string) => {
       setLoadingDoc(true);
       try {
+        await releaseActivePdf();
+        setPdfDoc(null);
         const pdfjsLib = await import("pdfjs-dist");
         pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
         const loadingTask = pdfjsLib.getDocument({ data: buffer });
+        loadingTaskRef.current = loadingTask;
         const doc = await loadingTask.promise;
+        pdfDocRef.current = doc;
         setPdfDoc(doc);
         setDocName(name);
         setNumPages(doc.numPages);
@@ -63,7 +92,7 @@ export function PdfSidePanel({
         setLoadingDoc(false);
       }
     },
-    [],
+    [releaseActivePdf],
   );
 
   const handleFile = useCallback(
@@ -89,8 +118,9 @@ export function PdfSidePanel({
       null;
 
     (async () => {
+      let page: Awaited<ReturnType<PDFDocumentProxy["getPage"]>> | null = null;
       try {
-        const page = await pdfDoc.getPage(pageNumber);
+        page = await pdfDoc.getPage(pageNumber);
         if (cancelled) return;
 
         const viewport = page.getViewport({ scale: zoom });
@@ -137,6 +167,12 @@ export function PdfSidePanel({
       } catch (err: any) {
         if (err?.name !== "RenderingCancelledException") {
           console.error("[PDF Viewer] render error", err);
+        }
+      } finally {
+        try {
+          page?.cleanup();
+        } catch {
+          // Ignore page cleanup errors
         }
       }
     })();

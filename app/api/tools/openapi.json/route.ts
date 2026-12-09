@@ -1,6 +1,9 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { requireServerAuth } from "../../require-auth";
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const authErr = requireServerAuth(req);
+  if (authErr) return authErr;
   const spec = {
     openapi: "3.0.3",
     info: {

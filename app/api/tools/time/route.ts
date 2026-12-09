@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireServerAuth } from "../../require-auth";
 
 export async function GET(req: NextRequest) {
+  const authErr = requireServerAuth(req);
+  if (authErr) return authErr;
+
   const timeZone =
     req.nextUrl.searchParams.get("timeZone") ||
     Intl.DateTimeFormat().resolvedOptions().timeZone ||

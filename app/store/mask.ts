@@ -5,6 +5,10 @@ import { ModelConfig, useAppConfig } from "./config";
 import { StoreKey } from "../constant";
 import { nanoid } from "nanoid";
 import { createPersistStore } from "../utils/store";
+import {
+  sanitizePersona,
+  sanitizePersonaPayload,
+} from "../lib/persona-sanitizer";
 
 export type Mask = {
   id: string;
@@ -147,8 +151,10 @@ export const useMaskStore = createPersistStore(
       const installedPacks = { ...get().installedPacks };
       let addedCount = 0;
 
-      for (const item of personas) {
-        if (!item?.name) continue;
+      for (const rawItem of personas) {
+        const sanitized = sanitizePersona(rawItem);
+        if (!sanitized) continue;
+        const item = sanitized.persona as Partial<Mask>;
         const existing = Object.values(masks).find(
           (m) =>
             m.name === item.name &&
@@ -158,6 +164,8 @@ export const useMaskStore = createPersistStore(
           masks[existing.id] = {
             ...existing,
             ...item,
+            hideContext: false,
+            plugin: [],
             modelConfig: {
               ...existing.modelConfig,
               ...(item.modelConfig || {}),
@@ -171,6 +179,8 @@ export const useMaskStore = createPersistStore(
           masks[id] = {
             ...createEmptyMask(),
             ...item,
+            hideContext: false,
+            plugin: [],
             modelConfig: {
               ...useAppConfig.getState().modelConfig,
               ...(item.modelConfig || {}),
@@ -232,29 +242,15 @@ export const useMaskStore = createPersistStore(
       };
 
       const parsed = JSON.parse(content);
-      if (Array.isArray(parsed)) {
-        if (parsed.length > 0 && Array.isArray(parsed[0]?.personas)) {
-          let total = 0;
-          for (const pack of parsed) {
-            total += installBatch(pack.personas, {
-              id: pack.id || nanoid(),
-              version: pack.version || "1.0.0",
-            });
-          }
-          return total;
-        }
-        return installBatch(parsed);
-      }
-      if (parsed && Array.isArray(parsed.personas)) {
-        return installBatch(parsed.personas, {
-          id: parsed.id || nanoid(),
-          version: parsed.version || "1.0.0",
+      const { packs } = sanitizePersonaPayload(parsed);
+      let total = 0;
+      for (const pack of packs) {
+        total += installBatch(pack.personas as Partial<Mask>[], {
+          id: pack.id || nanoid(),
+          version: pack.version || "1.0.0",
         });
       }
-      if (parsed && parsed.name) {
-        return installBatch([parsed]);
-      }
-      return 0;
+      return total;
     },
     exportPersonaPack(
       maskList?: Mask[],

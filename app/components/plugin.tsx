@@ -1,7 +1,8 @@
 import { useDebouncedCallback } from "use-debounce";
 import OpenAPIClientAxios from "openapi-client-axios";
 import yaml from "js-yaml";
-import { PLUGINS_REPO_URL } from "../constant";
+import { ACCESS_CODE_PREFIX, PLUGINS_REPO_URL } from "../constant";
+import { useAccessStore } from "../store";
 import { IconButton } from "./button";
 import { ErrorBoundary } from "./error";
 
@@ -102,7 +103,21 @@ export function PluginPage() {
 
   const installNcoDerToolkit = async () => {
     try {
-      const res = await fetch("/api/tools/openapi.json");
+      const accessCode = useAccessStore.getState().accessCode?.trim();
+      const res = await fetch("/api/tools/openapi.json", {
+        headers: accessCode
+          ? { Authorization: `Bearer ${ACCESS_CODE_PREFIX}${accessCode}` }
+          : undefined,
+      });
+      if (res.status === 401) {
+        showToast(
+          "Access code required: configure CODE on the server and enter it in Settings.",
+        );
+        return;
+      }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
       const content = await res.text();
       const existing = pluginStore.get("ncoder-toolkit");
       const plugin = existing ?? pluginStore.create({ id: "ncoder-toolkit" });
@@ -186,13 +201,20 @@ export function PluginPage() {
     fetch(loadUrl)
       .catch((e) => {
         const p = new URL(loadUrl);
+        const accessCode = useAccessStore.getState().accessCode?.trim();
         return fetch(`/api/proxy/${p.pathname}?${p.search}`, {
           headers: {
             "X-Base-URL": p.origin,
+            ...(accessCode
+              ? { Authorization: `Bearer ${ACCESS_CODE_PREFIX}${accessCode}` }
+              : {}),
           },
         });
       })
-      .then((res) => res.text())
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.text();
+      })
       .then((content) => {
         try {
           return JSON.stringify(JSON.parse(content), null, "  ");

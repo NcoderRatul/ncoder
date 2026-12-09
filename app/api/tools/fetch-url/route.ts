@@ -1,34 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requireServerAuth } from "../../require-auth";
+import { PayloadTooLargeError, safeFetch } from "../../safe-fetch";
 
-function isPrivateOrBlockedHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (
-    host === "localhost" ||
-    host === "127.0.0.1" ||
-    host === "::1" ||
-    host === "0.0.0.0" ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal")
-  ) {
-    return true;
-  }
-  // Block private IPv4 ranges and link-local metadata endpoints
-  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (ipv4Match) {
-    const [, a, b] = ipv4Match.map(Number);
-    if (
-      a === 10 ||
-      a === 127 ||
-      a === 0 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
+const MAX_FETCH_RESPONSE_BYTES = 512 * 1024; // 512 KB hard cap
 
 function htmlToReadableText(html: string): { title: string; text: string } {
   const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -53,6 +27,9 @@ function htmlToReadableText(html: string): { title: string; text: string } {
 }
 
 export async function POST(req: NextRequest) {
+  const authErr = requireServerAuth(req);
+  if (authErr) return authErr;
+
   try {
     const body = await req.json();
     const rawUrl = typeof body?.url === "string" ? body.url.trim() : "";
@@ -68,71 +45,50 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    let parsed: URL;
-    try {
-      parsed = new URL(rawUrl);
-    } catch {
-      return NextResponse.json({ error: "Invalid URL." }, { status: 400 });
-    }
+    const res = await safeFetch(rawUrl, {
+      headers: {
+        "User-Agent": "NcoDer-Toolkit/1.0",
+        Accept: "text/html,application/json,text/plain;q=0.9,*/*;q=0.8",
+      },
+      timeoutMs: 12000,
+      maxBytes: MAX_FETCH_RESPONSE_BYTES,
+      maxRedirects: 3,
+    });
 
-    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-      return NextResponse.json(
-        { error: "Only http and https URLs are allowed." },
-        { status: 400 },
-      );
-    }
+    const contentType = res.headers.get("content-type") || "";
+    const rawText = new TextDecoder().decode(res.bytes);
 
-    if (isPrivateOrBlockedHost(parsed.hostname)) {
-      return NextResponse.json(
-        { error: "Access to private or local network hosts is blocked." },
-        { status: 403 },
-      );
-    }
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
-    try {
-      const res = await fetch(parsed.toString(), {
-        headers: {
-          "User-Agent": "NcoDer-Toolkit/1.0",
-          Accept: "text/html,application/json,text/plain;q=0.9,*/*;q=0.8",
-        },
-        signal: controller.signal,
-      });
-
-      const contentType = res.headers.get("content-type") || "";
-      const rawText = await res.text();
-
-      let title = "";
-      let text = rawText;
-      if (contentType.includes("text/html")) {
-        const extracted = htmlToReadableText(rawText);
-        title = extracted.title;
-        text = extracted.text;
-      } else if (contentType.includes("application/json")) {
-        try {
-          text = JSON.stringify(JSON.parse(rawText), null, 2);
-        } catch {
-          text = rawText;
-        }
+    let title = "";
+    let text = rawText;
+    if (contentType.includes("text/html")) {
+      const extracted = htmlToReadableText(rawText);
+      title = extracted.title;
+      text = extracted.text;
+    } else if (contentType.includes("application/json")) {
+      try {
+        text = JSON.stringify(JSON.parse(rawText), null, 2);
+      } catch {
+        text = rawText;
       }
-
-      const truncated = text.length > maxChars;
-      return NextResponse.json({
-        url: res.url || parsed.toString(),
-        status: res.status,
-        contentType,
-        title,
-        truncated,
-        text: truncated ? text.slice(0, maxChars) + "\n...[truncated]" : text,
-      });
-    } finally {
-      clearTimeout(timer);
     }
+
+    const truncated = text.length > maxChars;
+    return NextResponse.json({
+      url: res.url,
+      status: res.status,
+      contentType,
+      title,
+      truncated,
+      text: truncated ? text.slice(0, maxChars) + "\n...[truncated]" : text,
+    });
   } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : "Failed to fetch URL." },
-      { status: 500 },
-    );
+    if (err instanceof PayloadTooLargeError) {
+      return NextResponse.json({ error: err.message }, { status: 413 });
+    }
+    const msg = err instanceof Error ? err.message : "Failed to fetch URL.";
+    const status = /blocked|private|loopback|invalid|credentials/i.test(msg)
+      ? 403
+      : 500;
+    return NextResponse.json({ error: msg }, { status });
   }
 }
