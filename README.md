@@ -10,6 +10,10 @@
 
 </div>
 
+## About
+
+**NcoDer** is a fast, privacy-first AI chat workspace built with Next.js and TypeScript. It runs open-source LLMs locally in your browser via WebGPU (`@mlc-ai/web-llm`) with zero API keys required, and also connects to ChatGPT, Claude, and Gemini alongside a Custom Persona Marketplace, side-by-side PDF annotation view, and built-in custom tools.
+
 ## What's New in NcoDer
 
 ### 1. Free Client-Side WebGPU Local Models (`@mlc-ai/web-llm`)
